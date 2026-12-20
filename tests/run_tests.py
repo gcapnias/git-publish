@@ -1,4 +1,4 @@
-"""Run Gate A, B, C and D against fresh local bare repositories; preserve JSON evidence."""
+"""Run Gates A–E against fresh local bare repositories; preserve JSON evidence."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -12,7 +12,8 @@ from cases import CASES as CASES_A
 from cases_gate_b import CASES_B
 from cases_gate_c import CASES_C
 from cases_gate_d import CASES_D
-CASES={**CASES_A,**CASES_B,**CASES_C,**CASES_D}
+from cases_gate_e import CASES_E
+CASES={**CASES_A,**CASES_B,**CASES_C,**CASES_D,**CASES_E}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

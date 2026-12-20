@@ -30,17 +30,17 @@ flowchart LR
 
 ## Current status: feasibility investigation
 
-This is **not a production tool**. All sixteen experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification.
+This is **not a production tool**. All twenty experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, and TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
 The investigation demonstrates paired worktrees, native merges, bounded resumable operations and a cooperative shared private Git state branch, including a simultaneous claim race. Hooks are bypassable; production permissions, cross-host orphaned-claim recovery, real crash durability, full filtering, Windows and hosting-specific behavior remain unproven. Rename-versus-edit safely stops instead of auto-merging. Do not use the experiment on real repositories.
 
-Gate D validates an alternative: create canonical public commits on clean public ancestry, then fetch and merge their exact objects into private. Mark only private commits with Git Notes and verify the complete candidate public history before publication. This alternative is not yet integrated with the recovery journal or shared claim protocol. Normal commit routing and release-only publication semantics remain open.
+Gate D validates an alternative: create canonical public commits on clean public ancestry, then fetch and merge their exact objects into private. Mark only private commits with Git Notes and verify the complete candidate public history before publication. Gate E adds bounded publication recovery of already-created canonical commits using the private claim branch and an atomic private branch+notes push. Normal commit routing by hooks alone is not established; a distinct release operation is recommended. One snapshot per release shares the release hash, not each intermediate development hash.
 
 ## Repository layout
 
-- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–D results.
+- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–E results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
 - [src/](src/) — reserved for the eventual product implementation.
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
@@ -55,7 +55,7 @@ On Windows (PowerShell):
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe tests/run_tests.py
-.\.venv\Scripts\python.exe tests/run_tests.py TC14 TC15 TC16
+.\.venv\Scripts\python.exe tests/run_tests.py TC17 TC18 TC19 TC20
 ```
 
 On Linux/macOS:
@@ -77,5 +77,7 @@ Each execution generates new disposable repositories, command logs, and JSON res
 - [Gate C results and feasibility conclusion (TC11–TC13)](docs/GITPUBLISH-GATE-C-RESULTS.md)
 
 - [Gate D results: canonical public ancestry and private notes (TC14–TC16)](docs/GITPUBLISH-GATE-D-RESULTS.md)
+
+- [Gate E results: native workflow, release policy and recovery (TC17–TC20)](docs/GITPUBLISH-GATE-E-RESULTS.md)
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. Product design decisions will follow experimental evidence.

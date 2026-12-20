@@ -1,4 +1,4 @@
-# GitPublish-Lab — Gates A–D
+# GitPublish-Lab — Gates A–E
 
 An **experimental**, local-only test suite for two independent Git repositories and synchronized product content. This is not the GitPublish product. It never uses real corporate or client remotes.
 
@@ -14,7 +14,7 @@ Run the following commands from the repository root. From PowerShell on Windows:
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe tests/run_tests.py
-.\.venv\Scripts\python.exe tests/run_tests.py TC14 TC15 TC16
+.\.venv\Scripts\python.exe tests/run_tests.py TC17 TC18 TC19 TC20
 ```
 
 From Linux/macOS:
@@ -41,6 +41,8 @@ The Python runner was tested on Linux. Windows behavior (including case sensitiv
 - `classification_hook.py`: native commit hooks for mixed-path rejection and private-only Git Notes.
 - `ancestry_experiment.py`: canonical public commit routing and verification, separate from the Gate C journal.
 - `cases_gate_d.py`: TC14–TC16, exact public identity, classification and mandatory verification.
+- `workflow_experiment.py`: committed-snapshot routing and journaled publication of existing canonical objects under the Gate C claim.
+- `cases_gate_e.py`: TC17–TC20, native workflow limitations, rewrites, release policy and recovery.
 - `run_tests.py`: runner and JSON report, with per-scenario command logs.
 - `../requirements.txt`: no external Python packages.
 - `Evidence/`: recorded passing runs, per-scenario command logs, and synchronization checkpoints.
@@ -53,4 +55,4 @@ The candidate reconciles filtered committed trees against a paired checkpoint an
 
 The prototype assumes equal branch names, branch-specific local checkpoints, immutable synchronized ancestry, fixed filter, ordinary non-executable UTF-8 product files. The new bounded recovery experiment explicitly pushes only disposable remotes and injects interruptions; the cooperative private state branch serializes claims. It does not implement full crash durability, production hooks, real secret detection, orphaned-claim takeover or general concurrency safety. The new recovery and shared-state experiments remain deliberately bounded. Do not run these experimental functions against real repositories.
 
-Gate D uses POSIX hook wrappers and an explicit staging-routing operation. It does not transparently replace regular Git commits or integrate with the Gate C recovery and coordination mechanism.
+Gate D uses POSIX hook wrappers and an explicit staging-routing operation. It does not transparently replace regular Git commits. Gate E reuses the Gate C shared claim for bounded publication recovery, but does not journal the creation of canonical commits or provide transactionality across remotes.
