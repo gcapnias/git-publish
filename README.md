@@ -72,10 +72,11 @@ Each execution generates new disposable repositories, command logs, and JSON res
 
 ## Product foundation
 
-Build with the .NET 10 SDK: `dotnet build src/GitPublish/GitPublish.csproj`. For smoke tests: `python tests/product/test_cli.py`. The new product CI validates Linux and Windows separately. The [first Windows feasibility run](docs/GITPUBLISH-WINDOWS-VALIDATION.md) passed 18 cases, failed TC07 and timed out before TC20–TC24; split reruns are pending.
+Build with the .NET 10 SDK: `dotnet build src/GitPublish/GitPublish.csproj`. For smoke tests: `python tests/product/test_cli.py`. The [M0 product CI](docs/GITPUBLISH-M0-RESULTS.md) passed build, smoke tests, packing, installation and Git subcommand invocation on Linux and Windows. The [first Windows feasibility run](docs/GITPUBLISH-WINDOWS-VALIDATION.md) passed 18 cases, failed TC07 and timed out before TC20–TC24; split reruns are pending.
 
 ## Documents
 
+- [M0 product CLI results](docs/GITPUBLISH-M0-RESULTS.md)
 - [Revised technical specification and implementation milestones](docs/GITPUBLISH-TECHNICAL-SPECIFICATION.md)
 - [Windows validation follow-up](docs/GITPUBLISH-WINDOWS-VALIDATION.md)
 
