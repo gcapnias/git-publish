@@ -36,12 +36,15 @@ def ref(lab,repo,remote,name):
     result=lab.text(repo,"ls-remote",remote,name)
     return result.split()[0] if result else None
 
+def private_remote(lab): return getattr(lab,"private_remote","private")
+def public_remote(lab): return getattr(lab,"public_remote","origin")
+
 def validate(lab,base,p,o,n):
     check(lab.head(lab.private)==p and lab.head(lab.public)==o,"Journal heads changed")
     check(lab.text(lab.private,"rev-parse",NOTES)==n,"Journal notes changed")
     check(lab.clean(lab.private) and lab.clean(lab.public),"Journal checkout dirty")
-    check(lab.text(lab.private,"remote","get-url","--push","private")==str(lab.remote_private),"Unexpected private destination")
-    check(lab.text(lab.public,"remote","get-url","--push","origin")==str(lab.origin),"Unexpected public destination")
+    check(lab.text(lab.private,"remote","get-url","--push",private_remote(lab))==str(lab.remote_private),"Unexpected private destination")
+    check(lab.text(lab.public,"remote","get-url","--push",public_remote(lab))==str(lab.origin),"Unexpected public destination")
     check(lab.text(lab.private,"symbolic-ref","--short","HEAD")==lab.private_branch and
           lab.text(lab.public,"symbolic-ref","--short","HEAD")==lab.public_branch,"Journal branch mismatch")
     check(lab.ancestor(lab.private,o,p),"Public commit not integrated")
@@ -58,10 +61,10 @@ def prepare_publication(lab,state,operation,owner,journal):
     p,o=lab.head(lab.private),lab.head(lab.public)
     n=lab.text(lab.private,"rev-parse",NOTES)
     validate(lab,cp["private"],p,o,n)
-    rp=remote_tip(lab,lab.private,"private",lab.private_branch)
-    ro=remote_tip(lab,lab.public,"origin",lab.public_branch)
-    rn=ref(lab,lab.private,"private",NOTES)
-    check(lab.ancestor(lab.private,rp,p) and lab.ancestor(lab.public,ro,o),"Remote tip not integrated")
+    rp=remote_tip(lab,lab.private,private_remote(lab),lab.private_branch)
+    ro=ref(lab,lab.public,public_remote(lab),"refs/heads/"+lab.public_branch)
+    rn=ref(lab,lab.private,private_remote(lab),NOTES)
+    check(lab.ancestor(lab.private,rp,p) and (ro is None or lab.ancestor(lab.public,ro,o)),"Remote tip not integrated")
     check(rn is None or lab.ancestor(lab.private,rn,n),"Remote notes not integrated")
     d={"operation":operation,"owner":owner,"claim":lab.head(state.path),"baseline":cp,
        "private":p,"public":o,"notes":n,"remote_private":rp,"remote_public":ro,"remote_notes":rn,
@@ -76,9 +79,9 @@ def resume_publication(lab,state,operation,owner,journal,fail_at=None):
     p,o,n=d["private"],d["public"],d["notes"]
     cp={"private":p,"public":o,"private_branch":lab.private_branch,"public_branch":lab.public_branch}
     validate(lab,d["baseline"]["private"],p,o,n)
-    rp=remote_tip(lab,lab.private,"private",lab.private_branch)
-    ro=remote_tip(lab,lab.public,"origin",lab.public_branch)
-    rn=ref(lab,lab.private,"private",NOTES)
+    rp=remote_tip(lab,lab.private,private_remote(lab),lab.private_branch)
+    ro=ref(lab,lab.public,public_remote(lab),"refs/heads/"+lab.public_branch)
+    rn=ref(lab,lab.private,private_remote(lab),NOTES)
     # A completed release may have lost its final local journal receipt; inspect private ledger.
     current=state.refresh()
     if current["status"]=="idle" and current["last_operation"]==operation:
@@ -91,10 +94,15 @@ def resume_publication(lab,state,operation,owner,journal,fail_at=None):
           "Remote advanced unexpectedly")
     if (rp,rn)!=(p,n):
         # Native atomic push for the branch and notes on the SAME private remote.
-        lab.git(lab.private,"push","--atomic","private",f"{p}:refs/heads/{lab.private_branch}",f"{n}:{NOTES}")
-        check((remote_tip(lab,lab.private,"private",lab.private_branch),ref(lab,lab.private,"private",NOTES))==(p,n),"Private atomic push differs")
+        lab.git(lab.private,"push","--atomic",private_remote(lab),f"{p}:refs/heads/{lab.private_branch}",f"{n}:{NOTES}")
+        check((remote_tip(lab,lab.private,private_remote(lab),lab.private_branch),ref(lab,lab.private,private_remote(lab),NOTES))==(p,n),"Private atomic push differs")
     interrupt(fail_at,"after-private-atomic-push")
-    ensure_push(lab,lab.public,"origin",lab.public_branch,d["remote_public"],o)
+    if d["remote_public"] is None:
+        if ro is None:
+            lab.git(lab.public,"push",public_remote(lab),f"{o}:refs/heads/{lab.public_branch}")
+        check(ref(lab,lab.public,public_remote(lab),"refs/heads/"+lab.public_branch)==o,"Initial public ref changed")
+    else:
+        ensure_push(lab,lab.public,public_remote(lab),lab.public_branch,d["remote_public"],o)
     interrupt(fail_at,"after-public-push")
     save_atomic(lab.state,cp)
     interrupt(fail_at,"after-checkpoint")

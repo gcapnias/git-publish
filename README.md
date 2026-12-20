@@ -6,7 +6,7 @@ Companies increasingly use coding-agent instructions, skills, commands, architec
 
 ## The idea
 
-Preserve the existing development layout and let Git manage two independent histories. Maintain a corporate development checkout associated with the `private` remote, and a separate public synchronization checkout associated with `origin` for each corresponding branch. Synchronize eligible committed product content in both directions, without ever pushing private Git history to origin.
+Preserve the existing development layout and let Git manage two histories. Gate F retains the existing corporate `origin` as private and adds the user-supplied public remote as `upstream`. A separate public synchronization checkout associated only with upstream is paired for each corresponding branch. Earlier Gates A–E use the historical private/origin naming in their fixtures. Synchronize eligible committed product content in both directions, without ever pushing private Git history to origin.
 
 A private, versioned exclusion file defines which project paths are not eligible for public publication. For example:
 
@@ -23,14 +23,14 @@ The test implementation uses a fixed version of these rules. Production filterin
 
 ```mermaid
 flowchart LR
-    P[private: corporate remote] <--> C[Corporate working tree]
+    P[origin: corporate remote] <--> C[Corporate working tree]
     C <-->|Filtered content reconciliation| L[Public working tree]
-    L <--> O[origin: client or public remote]
+    L <--> O[upstream: client or public remote]
 ```
 
 ## Current status: feasibility investigation
 
-This is **not a production tool**. All twenty experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, and TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication.
+This is **not a production tool**. All twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -38,9 +38,11 @@ The investigation demonstrates paired worktrees, native merges, bounded resumabl
 
 Gate D validates an alternative: create canonical public commits on clean public ancestry, then fetch and merge their exact objects into private. Mark only private commits with Git Notes and verify the complete candidate public history before publication. Gate E adds bounded publication recovery of already-created canonical commits using the private claim branch and an atomic private branch+notes push. Normal commit routing by hooks alone is not established; a distinct release operation is recommended. One snapshot per release shares the release hash, not each intermediate development hash.
 
+Gate F confirms the revised remote convention and bounded lifecycle from initialization to publication. It extends recovery to creation/integration of the canonical commit and validates clean two-parent branch merges. Windows compatibility and production-grade security/recovery remain separate requirements.
+
 ## Repository layout
 
-- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–E results.
+- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–F results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
 - [src/](src/) — reserved for the eventual product implementation.
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
@@ -55,7 +57,7 @@ On Windows (PowerShell):
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe tests/run_tests.py
-.\.venv\Scripts\python.exe tests/run_tests.py TC17 TC18 TC19 TC20
+.\.venv\Scripts\python.exe tests/run_tests.py TC21 TC22 TC23 TC24
 ```
 
 On Linux/macOS:
@@ -79,5 +81,7 @@ Each execution generates new disposable repositories, command logs, and JSON res
 - [Gate D results: canonical public ancestry and private notes (TC14–TC16)](docs/GITPUBLISH-GATE-D-RESULTS.md)
 
 - [Gate E results: native workflow, release policy and recovery (TC17–TC20)](docs/GITPUBLISH-GATE-E-RESULTS.md)
+
+- [Gate F results: initiation and release lifecycle (TC21–TC24)](docs/GITPUBLISH-GATE-F-RESULTS.md)
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. Product design decisions will follow experimental evidence.

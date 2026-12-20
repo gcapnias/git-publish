@@ -77,10 +77,17 @@ def verify_range(lab,base,public_tip,fix_missing=False):
         elif len(ps)>1:
             # Only narrowly proven public integration merges are accepted.
             category="private-integration"
-            if len(ps)!=2 or ps[1] not in public_commits or kind not in ("public","empty"):
-                error="UNSUPPORTED_MERGE"
-            elif note!="Private":
-                error="MISSING_INTEGRATION_NOTE" if note is None else "INVALID_NOTE"
+            if len(ps)==2 and ps[1] in public_commits and kind in ("public","empty"):
+                if note!="Private": error="MISSING_INTEGRATION_NOTE" if note is None else "INVALID_NOTE"
+            elif len(ps)==2 and getattr(lab,"allow_clean_private_merges",False):
+                # Gate F opt-in: accept only the native clean two-parent merge tree,
+                # not an arbitrary human resolution. Each new ancestor is checked separately.
+                category="private-clean-merge"
+                merged=lab.git(repo,"merge-tree","--write-tree",*ps,allowed=(0,1))
+                if merged.returncode or merged.stdout.decode().splitlines()[0]!=lab.text(repo,"rev-parse",c+"^{tree}"):
+                    error="UNSUPPORTED_MERGE"
+                elif note!="Private": error="MISSING_INTEGRATION_NOTE" if note is None else "INVALID_NOTE"
+            else: error="UNSUPPORTED_MERGE"
         elif kind=="mixed":
             category="invalid"
             error="MIXED_COMMIT"
