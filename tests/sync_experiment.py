@@ -6,15 +6,25 @@ from lab import FILTER, check
 
 PREFIXES=(".beads/",".claude/","archive/","docs/adr/","docs/agents/")
 def excluded(path):
+    path=path.casefold()
     return path==".gitpublishignore" or any(path==prefix[:-1] or path.startswith(prefix) for prefix in PREFIXES)
+
+def validate_eligible(tree):
+    for path,data in tree.items():
+        check(b"PRIVATE_SENTINEL" not in data,"Synthetic disclosure marker: "+path)
+        check(b"\0" not in data,"Unsupported binary content: "+path)
+        try: data.decode("utf-8")
+        except UnicodeDecodeError: raise AssertionError("Unsupported non-UTF-8 content: "+path)
+        check(not data.startswith(b"version https://git-lfs.github.com/spec/v1\n"),"Unsupported Git LFS pointer: "+path)
+    return tree
 
 def projected(tree):
     check(tree.get(".gitpublishignore")==FILTER,"This prototype accepts only the fixed lab filter")
-    return {p:b for p,b in tree.items() if not excluded(p)}
+    return validate_eligible({p:b for p,b in tree.items() if not excluded(p)})
 
 def public_tree(tree):
     check(not any(excluded(p) for p in tree),"Public tree contains a reserved path")
-    return tree
+    return validate_eligible(tree)
 
 class Conflict(Exception):
     def __init__(self, conflicts):
@@ -33,7 +43,7 @@ def merge_text(lab, base, ours, theirs):
         proc=lab.git(None,"merge-file","-p","--",*paths,allowed=tuple(range(128)))
         return proc.stdout if proc.returncode==0 else None
 
-def reconcile(lab, resolutions=None):
+def plan(lab, resolutions=None):
     """Plan all changes before writing. Resolutions are explicit path->bytes/None."""
     state=lab.checkpoint()
     check(state["private_branch"]==lab.private_branch and state["public_branch"]==lab.public_branch,
@@ -97,12 +107,24 @@ def reconcile(lab, resolutions=None):
             check(previous==prefix,"Case-insensitive path collision")
         check(not any("/".join(parts[:i]) in names for i in range(1,len(parts))),
               "File/directory collision")
+    validate_eligible(merged)
     for repo,before in ((lab.private,ours),(lab.public,theirs)):
         for path in merged.keys()-before.keys():
-            check(not (repo/path).exists() and not (repo/path).is_symlink(),"Unexpected destination path: "+path)
+            target=repo/path
+            check(not target.exists() and not target.is_symlink(),"Unexpected destination path: "+path)
+            for parent in target.parents:
+                if parent==repo: break
+                check(not parent.is_symlink() and (not parent.exists() or parent.is_dir()),
+                      "Unexpected destination parent: "+path)
     if merged!=ours: check(lab.clean(lab.private),"Private import requires clean tracked/untracked state")
     if merged!=theirs: check(lab.clean(lab.public),"Public destination must be clean")
     check(lab.head(lab.private)==p and lab.head(lab.public)==o,"Heads changed during planning")
+    return {"start_private":p,"start_public":o,"checkpoint":state,"private_full":private_full,
+            "ours":ours,"theirs":theirs,"merged":merged}
+
+def reconcile(lab, resolutions=None):
+    proposal=plan(lab,resolutions)
+    ours,theirs,merged=(proposal[k] for k in ("ours","theirs","merged"))
     # No automatic push. This is deliberately not a cross-repository atomic transaction.
     apply(lab,lab.private,ours,merged,"Synchronize reviewed public changes")
     apply(lab,lab.public,theirs,merged,"Synchronize product changes")

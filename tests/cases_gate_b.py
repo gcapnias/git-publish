@@ -56,7 +56,12 @@ def tc07(root):
         else:
             l.write(l.private,"docs/disclosed.md",PRIVATE["docs/adr/001.md"])
             l.commit(l.private,"PRIVATE_SENTINEL copied file")
-        stopped(l,"requires review"); l.public_history_safe()
+        stopped(l,"Synthetic disclosure marker"); l.public_history_safe()
+    l=Lab(root/"protected-rename-no-marker").setup()
+    l.write(l.private,"docs/adr/plain.md",b"confidential lab prose without the sentinel\n")
+    l.commit(l.private,"Private plain text"); reconcile(l)
+    move(l,l.private,"docs/adr/plain.md","docs/disclosed-plain.md")
+    stopped(l,"requires review"); l.public_history_safe()
     l=Lab(root/"public-reserved-path").setup()
     l.write(l.client,"docs/adr/client.md",b"client reserved path\n"); l.commit(l.client,"Client reserved path")
     l.git(l.client,"push"); l.pull_public(); stopped(l,"reserved path")
