@@ -1,0 +1,89 @@
+{
+  "git": "git version 2.56.1",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "started_utc": "2026-12-20T15:20:50.913407+00:00",
+  "cases": [
+    {
+      "case": "TC01",
+      "status": "PASS",
+      "note": "Shared and unrelated ancestry; remote isolation; default private push."
+    },
+    {
+      "case": "TC02",
+      "status": "PASS",
+      "note": "Committed projection; staged/untracked/unstaged content excluded; public parent retained."
+    },
+    {
+      "case": "TC03",
+      "status": "PASS",
+      "note": "Private-only commit advances checkpoint without public commit; repeat is no-op."
+    },
+    {
+      "case": "TC04",
+      "status": "PASS",
+      "note": "Client add/edit/delete imported; no echo commit; repeat is no-op."
+    },
+    {
+      "case": "TC05",
+      "status": "PASS",
+      "note": "Different-file edits and non-overlapping same-file edits converge using native git merge-file."
+    },
+    {
+      "case": "TC06",
+      "status": "PASS",
+      "note": "Same-line and delete/edit conflicts stop without writes; explicit resolution converges."
+    },
+    {
+      "case": "TC07",
+      "status": "PASS",
+      "note": "Bidirectional rename/delete, Linux case-only rename and path transitions passed; rename/edit safely stops (no semantic rename merge)."
+    },
+    {
+      "case": "TC08",
+      "status": "PASS",
+      "note": "Slash branch and similar slug remain distinct; branch switch restores pair; wrong pair refused."
+    },
+    {
+      "case": "TC09",
+      "status": "PASS",
+      "note": "Native merges in both histories retained; unresolved native merge blocks sync; reviewed resolution converges."
+    },
+    {
+      "case": "TC10",
+      "status": "PASS",
+      "note": "Private worktrees paired with separate public clones or public worktrees; three interleaved branches isolated (sequential sync)."
+    },
+    {
+      "case": "TC11",
+      "status": "PASS",
+      "note": "Six interrupted boundaries resume without duplicate commits; partial write and remote advance fail closed, then explicit reviewed recovery converges."
+    },
+    {
+      "case": "TC12",
+      "status": "PASS",
+      "note": "Known synthetic marker, filter changes, binary/LFS/special Git modes, ignored overwrite and wrong remote rejected; actual hook blocks ordinary pushes but --no-verify negative control proves hooks are not a security boundary."
+    },
+    {
+      "case": "TC13",
+      "status": "PASS",
+      "note": "Independent clones, stale claims, interruption-held claim, native merge of Bob's local change, client contribution and actual simultaneous claim race; one Git CAS winner."
+    },
+    {
+      "case": "TC14",
+      "status": "PASS",
+      "note": "Canonical public objects share exact hashes both ways; native merge-base tracks integration; normal public-only commit on private ancestry cannot be published unchanged."
+    },
+    {
+      "case": "TC15",
+      "status": "PASS",
+      "note": "Actual hooks classify private-only changes, leave public-only deltas unmarked, reject mixed commits/renames; notes preserve SHA, explicit fetch shares metadata and disjoint concurrent notes merge."
+    },
+    {
+      "case": "TC16",
+      "status": "PASS",
+      "note": "Mandatory pre-push gate blocks missing/incorrect notes, mixed commits, unsupported merges, unreconciled public deltas and historically excluded files; only unambiguous missing private notes repaired."
+    }
+  ],
+  "finished_utc": "2026-12-20T15:21:30.337079+00:00"
+}
