@@ -111,7 +111,19 @@ def plan(lab, resolutions=None):
     for repo,before in ((lab.private,ours),(lab.public,theirs)):
         for path in merged.keys()-before.keys():
             target=repo/path
-            check(not target.exists() and not target.is_symlink(),"Unexpected destination path: "+path)
+            # A case-insensitive filesystem resolves the new spelling to the old
+            # tracked leaf. Allow only that exact scheduled deletion, not a second
+            # actual directory entry, symlink, or arbitrary ignored file.
+            case_alias=False
+            if target.exists() and not target.is_symlink() and target.parent.is_dir():
+                removed=[old for old in before.keys()-merged.keys()
+                         if old.casefold()==path.casefold() and (Path(old).parent.as_posix()==Path(path).parent.as_posix())]
+                if len(removed)==1:
+                    old=repo/removed[0]
+                    entries={entry.name for entry in target.parent.iterdir()}
+                    case_alias=(old.name in entries and target.name not in entries and
+                                old.is_file() and not old.is_symlink() and target.samefile(old))
+            check((not target.exists() or case_alias) and not target.is_symlink(),"Unexpected destination path: "+path)
             for parent in target.parents:
                 if parent==repo: break
                 check(not parent.is_symlink() and (not parent.exists() or parent.is_dir()),

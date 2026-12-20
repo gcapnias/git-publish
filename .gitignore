@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 Results/
+bin/
+obj/
+artifacts/
