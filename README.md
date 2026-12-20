@@ -1,0 +1,75 @@
+# GitPublish
+
+GitPublish is an investigation into selective, bidirectional Git repository synchronization for corporate software development.
+
+Companies increasingly use coding-agent instructions, skills, commands, architectural decision records, research, and project-specific context alongside their product source code. Those assets should remain private even when the product itself is shared with clients or published.
+
+## The idea
+
+Preserve the existing development layout and let Git manage two independent histories. Maintain a corporate development checkout associated with the `private` remote, and a separate public synchronization checkout associated with `origin` for each corresponding branch. Synchronize eligible committed product content in both directions, without ever pushing private Git history to origin.
+
+A private, versioned exclusion file defines which project paths are not eligible for public publication. For example:
+
+```gitignore
+/.beads/
+/.claude/
+/archive/
+/docs/adr/
+/docs/agents/
+/.gitpublishignore
+```
+
+The test implementation uses a fixed version of these rules. Production filtering syntax, branch pairing, public commit timing, hooks, and shared synchronization state remain design questions.
+
+```mermaid
+flowchart LR
+    P[private: corporate remote] <--> C[Corporate working tree]
+    C <-->|Filtered content reconciliation| L[Public working tree]
+    L <--> O[origin: client or public remote]
+```
+
+## Current status: feasibility investigation
+
+This is **not a production tool**. The first six automated integration test cases passed in two runs on Linux with Python 3.12.16 and Git 2.56.1, including client contributions, mixed public/private commits, concurrent changes and explicit conflict resolution.
+
+The prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
+
+Branch lifecycle, worktrees, multiple developers, concurrent publication, failure recovery, hook integration, full filtering behavior, and Windows portability are not yet proven. Do not use the experiment on real repositories.
+
+## Repository layout
+
+- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A results.
+- [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
+- [src/](src/) — reserved for the eventual product implementation.
+- [requirements.txt](requirements.txt) — Python dependencies; standard library only.
+
+## Run the experiments
+
+Prerequisites: Python 3.12 and native Git CLI on PATH. No remote credentials or third-party Python packages are needed.
+
+On Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe tests/run_tests.py
+.\.venv\Scripts\python.exe tests/run_tests.py TC05 TC06
+```
+
+On Linux/macOS:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python tests/run_tests.py
+```
+
+Each execution generates new disposable repositories, command logs, and JSON results in `tests/Results/` by default. The experiments never connect to real remote repositories. Previous runs are preserved, and generated state is ignored by Git.
+
+## Documents
+
+- [Product brief (initial working draft)](docs/GITPUBLISH-PRODUCT-BRIEF.md)
+- [Technical feasibility investigation](docs/GITPUBLISH-TECHNICAL-FEASIBILITY.md)
+- [Gate A execution results](docs/GITPUBLISH-GATE-A-RESULTS.md)
+
+The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. Product design decisions will follow experimental evidence.
