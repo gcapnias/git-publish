@@ -30,15 +30,15 @@ flowchart LR
 
 ## Current status: feasibility investigation
 
-This is **not a production tool**. The first six automated integration test cases passed in two runs on Linux with Python 3.12.16 and Git 2.56.1, including client contributions, mixed public/private commits, concurrent changes and explicit conflict resolution.
+This is **not a production tool**. The first ten automated integration test cases passed on Linux with Python 3.12.16 and Git 2.56.1, including the six Gate A regression cases and the new tests for renames, paired branches, native merges and worktrees.
 
 The prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
-Branch lifecycle, worktrees, multiple developers, concurrent publication, failure recovery, hook integration, full filtering behavior, and Windows portability are not yet proven. Do not use the experiment on real repositories.
+Basic branch pairing, native merges and private/public worktree combinations have been demonstrated using sequential synchronization. Multiple independent developers, concurrent publication, failure recovery, hook integration, full filtering behavior and Windows portability remain unproven. Rename-versus-edit safely stops instead of auto-merging. Do not use the experiment on real repositories.
 
 ## Repository layout
 
-- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A results.
+- [docs/](docs/) — original product brief, feasibility investigation plan and Gate A and Gate B results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
 - [src/](src/) — reserved for the eventual product implementation.
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
@@ -53,7 +53,7 @@ On Windows (PowerShell):
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe tests/run_tests.py
-.\.venv\Scripts\python.exe tests/run_tests.py TC05 TC06
+.\.venv\Scripts\python.exe tests/run_tests.py TC07 TC10
 ```
 
 On Linux/macOS:
@@ -71,5 +71,6 @@ Each execution generates new disposable repositories, command logs, and JSON res
 - [Product brief (initial working draft)](docs/GITPUBLISH-PRODUCT-BRIEF.md)
 - [Technical feasibility investigation](docs/GITPUBLISH-TECHNICAL-FEASIBILITY.md)
 - [Gate A execution results](docs/GITPUBLISH-GATE-A-RESULTS.md)
+- [Gate B execution results (TC07–TC10)](docs/GITPUBLISH-GATE-B-RESULTS.md)
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. Product design decisions will follow experimental evidence.
