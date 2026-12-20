@@ -1,0 +1,3 @@
+# GitPublish-Lab Gate A: no third-party Python packages.
+# Python standard library only. Tested with Python 3.12.16.
+# Native Git CLI is required separately; tested with Git 2.56.1.
