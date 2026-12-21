@@ -22,3 +22,5 @@ The .NET product smoke workflow is independent of the Python feasibility workflo
 ## Second run
 
 [50675026286](https://github.com/gcapnias/git-publish/actions/runs/50675026286): TC01–TC20 passed, including TC07. TC21–TC24 failed during removal of read-only Git pack index files by Python's disposable fixture cleanup, before the scenario assertions. The M1 commit adds a targeted permission retry for owned disposable files and reruns the Gate F groups. This is not yet a full Windows pass.
+
+Third run [50808864667](https://github.com/gcapnias/git-publish/actions/runs/50808864667) confirms TC21, TC23 and TC24 after fixture cleanup; TC22 was still running at this report update. M1 product CI passed on Windows independently.

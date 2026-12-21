@@ -32,8 +32,8 @@ Use Git's exclusive config.lock, fingerprint the original bytes and stage a new 
 
 ## Test status and limitations
 
-Linux Gate F TC21–TC24 passed after the fixture cleanup patch. Product acceptance cases in `tests/product/test_init.py` run on Linux and Windows via CI; source has not been compiled locally (no .NET SDK). The CI result must be inspected separately.
+Linux Gate F TC21–TC24 passed after the fixture cleanup patch. Product acceptance cases in `tests/product/test_init.py` passed on both Linux and Windows in [CI run 50808864689](https://github.com/gcapnias/git-publish/actions/runs/50808864689), along with compile, CLI smoke tests, tool packaging and installed Git subcommand invocation. The local execution environment has no .NET SDK; actual builds were performed in CI.
 
-The second Windows feasibility run passed TC01–TC20; TC21–TC24 failed during disposable checkout deletion (Windows read-only pack indexes). The lab cleanup is adjusted to chmod only files inside the disposable fixture on PermissionError; rerun restricted to these four cases.
+The second Windows feasibility run passed TC01–TC20; TC21–TC24 failed during disposable checkout deletion (Windows read-only pack indexes). The lab cleanup is adjusted to chmod only files inside the disposable fixture on PermissionError; rerun restricted to these four cases. [Windows run 50808864667](https://github.com/gcapnias/git-publish/actions/runs/50808864667) passed TC21, TC23 and TC24; TC22 was still running when this validation record was written.
 
 M1 initial scope is standard single-worktree repositories, HTTPS (without embedded credentials) and absolute local bare remotes, matching branch names, no custom origin push refspecs or URL rewrites/includes. HTTPS behavior is not yet validated against real providers. URL alias equivalence, SSH, full filter setup wizard, arbitrary historical content, notes/hooks, first-root and unrelated-history integration, general secret detection, crash recovery and actual publication remain subsequent work. Do not use this as a production publication tool.
