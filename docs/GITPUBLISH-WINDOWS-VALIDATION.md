@@ -18,3 +18,7 @@ The TC07 failure was a case-insensitive filesystem resolving the planned new lea
 The Windows workflow now uses seven independent groups, each with a 30-minute cap, fail-fast disabled, unique report artifacts and up to four parallel jobs. The runner persists results after each case so interruptions retain completed assertions. No outcome for the new run is assumed before its results arrive.
 
 The .NET product smoke workflow is independent of the Python feasibility workflow. Actual supported-platform readiness requires both.
+
+## Second run
+
+[50675026286](https://github.com/gcapnias/git-publish/actions/runs/50675026286): TC01–TC20 passed, including TC07. TC21–TC24 failed during removal of read-only Git pack index files by Python's disposable fixture cleanup, before the scenario assertions. The M1 commit adds a targeted permission retry for owned disposable files and reruns the Gate F groups. This is not yet a full Windows pass.

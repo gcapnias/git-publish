@@ -30,7 +30,7 @@ flowchart LR
 
 ## Current status: implementation foundation
 
-The product implementation has begun with read-only CLI diagnostics; publication is not implemented. The Python experiments are **not a production tool**. All twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation.
+The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing; publication is not implemented. The Python experiments are **not a production tool**. All twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -44,7 +44,7 @@ Gate F confirms the revised remote convention and bounded lifecycle from initial
 
 - [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–F results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
-- [src/](src/) — .NET 10 product CLI foundation (help, version, read-only doctor).
+- [src/](src/) — .NET 10 product CLI (help, version, doctor, initialization preview and approved local pairing).
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
 
 ## Run the experiments
@@ -76,6 +76,7 @@ Build with the .NET 10 SDK: `dotnet build src/GitPublish/GitPublish.csproj`. For
 
 ## Documents
 
+- [M1 initialization and policy](docs/GITPUBLISH-M1-RESULTS.md)
 - [M0 product CLI results](docs/GITPUBLISH-M0-RESULTS.md)
 - [Revised technical specification and implementation milestones](docs/GITPUBLISH-TECHNICAL-SPECIFICATION.md)
 - [Windows validation follow-up](docs/GITPUBLISH-WINDOWS-VALIDATION.md)

@@ -28,13 +28,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tests/product/test_cli.py
+      - run: python tests/product/test_init.py
       - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
       - name: Validate installed Git subcommand
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.1 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.2 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           $version = git publish --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.1') { throw "Git subcommand did not resolve correctly" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.2') { throw "Git subcommand did not resolve correctly" }

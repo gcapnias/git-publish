@@ -1,12 +1,13 @@
-# Product source — M0
+# Product source — M1
 
-The first production implementation is a .NET 10 CLI in `GitPublish/`, packageable as a tool named `git-publish`. The current commands are offline help, version and **read-only** doctor. It does not initialize, import, publish, or modify your repos.
+The .NET 10 CLI in `GitPublish/` is packageable as a tool named `git-publish`. Current commands: offline help/version, read-only doctor, initialization preview, explicitly approved local repository pairing, and guarded rollback. No publication.
 
 ```sh
 dotnet build src/GitPublish/GitPublish.csproj
 dotnet run --project src/GitPublish/GitPublish.csproj -- doctor --json
 python tests/product/test_cli.py
+python tests/product/test_init.py
 dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
 ```
 
-The Python feasibility lab is in `tests/`. For design see the [technical specification](../docs/GITPUBLISH-TECHNICAL-SPECIFICATION.md). Local doctor checks are not certification of confidentiality or publication readiness.
+See the [technical specification](../docs/GITPUBLISH-TECHNICAL-SPECIFICATION.md) and [M1 scope](../docs/GITPUBLISH-M1-RESULTS.md). Test only with disposable repositories.
