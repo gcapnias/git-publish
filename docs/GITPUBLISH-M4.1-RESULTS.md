@@ -43,3 +43,9 @@ Provider deployment checklist:
 New Python suite `tests/product/test_recovery.py` tests interrupted notes and paired-ref transitions, dirty/tampered journal refusal, exact SHA replay, user pre-push veto and recovery from an independently copied repository after the original is removed. CI also reruns all prior product regressions and M4 remote durability. The .NET SDK is unavailable in the local workspace; actual compilation and product tests run in GitHub Actions.
 
 Remaining: power-loss and dirty partial Git checkout repair, backup-free orphan recovery, separate actual public/other-provider end-to-end testing and production protections.
+
+### GitHub provider results
+
+[Private provider probe 51118859924](https://github.com/gcapnias/git-publish/actions/runs/51118859924) succeeded against GitHub on candidate `f99ac8ab01caa165096a8cfa0c284dca1dc6f721`: atomic state/branch/notes update, stale explicit lease rejection without partial updates, subsequent fast-forward CAS, and complete synthetic-ref cleanup.
+
+Read-only ruleset API inspection of this private repository returned HTTP 403 with a plan-upgrade requirement. The repository remains private; no plan, visibility or ruleset change was made. This demonstrates provider primitive compatibility, but not enforcement of production server-side protections on this account.

@@ -10,6 +10,7 @@ from test_sync import preview, paired, ref, exists
 from test_publish import cmd, ok, fail, stage, STATE, assert_published, hook
 
 def executable(path,content):
+    path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(("#!/bin/sh\n"+content+"\n").encode())
     path.chmod(0o755)
     return path
