@@ -1,6 +1,6 @@
 # M2 — Commit safety (bounded implementation)
 
-Version: 0.1.0-alpha.3. Status: implementation submitted to product CI; not production-ready.
+Version: 0.1.0-alpha.3. Status: bounded implementation acceptance passed on Windows and Linux; not production-ready.
 
 ## Commands and invariants
 
@@ -19,6 +19,12 @@ M1 initialization SHA is the **inspection starting point**, not a trusted review
 `tests/product/test_verify.py` executes the installed .NET global tool via actual Git hooks, using disposable private/public bare remotes. Covers existing hook preservation, idempotence, private and public classification, read-only verify, mixed staged changes, path-limited commit, boundary rename, missing note repair, inconsistent notes, blocked direct public push, private atomic push, notes fetch/merge, bypassed mixed commit, suspicious text and rollback.
 
 Run via product CI on Windows and Linux or install the locally packed tool on PATH and run the Python file. No third-party Python dependencies.
+
+## CI evidence
+
+[Product CI run 51039867412](https://github.com/gcapnias/git-publish/actions/runs/51039867412) passed on Ubuntu and Windows for implementation commit `ee0dc662cf474239471911b35cced772e6333f71`. Both matrix jobs passed CLI smoke, M1 initialization, packaging, global tool installation and the new M2 native hooks/notes/verification/push guard tests. Local execution environment had no .NET SDK; Python syntax checked locally and actual .NET builds and product tests were executed in CI.
+
+The outstanding Windows feasibility recovery run [50808864667](https://github.com/gcapnias/git-publish/actions/runs/50808864667) also completed successfully (TC21–TC24 including TC22).
 
 ## Deliberate limitations / remaining M2 scope
 
