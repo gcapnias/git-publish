@@ -3,13 +3,13 @@ using System.Text.Json;
 
 internal static class Synchronization
 {
-    internal sealed record Receipt(string Merge,string PrivateParent,string PublicCommit,string? Base);
+    internal sealed record Receipt(string Merge,string PrivateParent,string PublicCommit,string? Base,string? Operation=null);
     internal sealed record Checkpoint(string? PublicHead,List<Receipt> Receipts);
     private sealed record Plan(string PlanId,string Operation,string PrivateHead,string? PublicHead,string? RemoteHead,
         string? NotesHead,int ChangedFiles,List<string> ChangedPaths,bool CanApply,bool NoChange,bool Applied,bool PendingPublication,string? CanonicalCommit,string? IntegrationCommit);
     private static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,PropertyNameCaseInsensitive=true,WriteIndented=true};
     private static string Meta(CommitSafety.Context c,string name)=>Path.Combine(c.Common,"gitpublish",name);
-    private static string Pair(CommitSafety.Context c)=>Meta(c,"public");
+    internal static string Pair(CommitSafety.Context c)=>Meta(c,"public");
     private static string RefName(CommitSafety.Context c)=>"refs/heads/"+c.State.Branch;
     private static string Zero(string oid)=>new('0',oid.Length);
     private static string[] Lines(string s)=>s.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -56,7 +56,8 @@ internal static class Synchronization
                 var status=await CommitSafety.Open(root,true);
                 var s=Load(status);
                 Print(new {ok=true,branch=status.Branch,privateHead=status.Head,publicHead=s.PublicHead,
-                    integrationCount=s.Receipts.Count,incomplete=File.Exists(Meta(status,"sync.pending.json")),publicationReady=false},json);
+                    integrationCount=s.Receipts.Count,incomplete=File.Exists(Meta(status,"sync.pending.json"))||File.Exists(Meta(status,"publication.json")),
+                    publicationInterrupted=File.Exists(Meta(status,"publication.json")),publicationReady=false},json);
                 return 0;
             }
             if(cmd=="diff")
@@ -169,7 +170,7 @@ internal static class Synchronization
                 }
                 string tree=await BuildTree(c.Root,integrated);
                 string integration=await Initialization.Read(c.Root,"commit-tree",tree,"-p",c.Head,"-p",canonical,"--no-gpg-sign","-m","GitPublish private integration");
-                var receipt=new Receipt(integration,c.Head,canonical,checkpoint.PublicHead);
+                var receipt=new Receipt(integration,c.Head,canonical,checkpoint.PublicHead,cmd);
                 await Recheck(c,checkpoint,url,remote,notes);
                 // Disable hooks only for this controlled fast-forward; explicit verification + note below.
                 string emptyHooks=Path.Combine(scratch,"empty-hooks");Directory.CreateDirectory(emptyHooks);
@@ -196,7 +197,7 @@ internal static class Synchronization
         {Print(new {ok=false,publicationReady=false,error="Synchronization stopped; inspect local status and preserve any recovery intent."},json);return 4;}
     }
 
-    private static async Task Clean(CommitSafety.Context c)
+    internal static async Task Clean(CommitSafety.Context c)
     {
         if(c.Branch!=c.State.Branch)throw new InitException("M3 synchronization is limited to the initialized branch.");
         if((await Initialization.Read(c.Root,"status","--porcelain=v1","--untracked-files=all","--ignore-submodules=none")).Length!=0)
@@ -208,7 +209,7 @@ internal static class Synchronization
         if(result.ExitCode!=1&&(result.ExitCode!=0||Lines(result.Output).Any(line=>!line.StartsWith("filter.lfs.",StringComparison.Ordinal))))
             throw new InitException("External filters or merge drivers require review.");
     }
-    private static async Task<string> PublicUrl(CommitSafety.Context c)
+    internal static async Task<string> PublicUrl(CommitSafety.Context c)
     {
         string pair=Pair(c);
         await Initialization.ValidateIsolation(pair);
@@ -283,7 +284,7 @@ internal static class Synchronization
             throw new InitException("Suspicious public commit metadata.",3);
         await SecretScanner.ValidateText(c.Common,text);
     }
-    private static async Task ScanPublic(CommitSafety.Context c,string store,string? head)
+    internal static async Task ScanPublic(CommitSafety.Context c,string store,string? head)
     {
         if(head is null)return;
         var protectedBlobs=await ProtectedBlobs(c);

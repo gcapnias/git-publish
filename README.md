@@ -97,7 +97,7 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 
 ## M3 — Canonical snapshot and public import
 
-`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. **There is no automated remote publication until M4.**
+`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. M4 adds a separate reviewed publication step.
 
 - [M3 implementation and acceptance report](docs/GITPUBLISH-M3-RESULTS.md)
 
@@ -123,3 +123,19 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 - [Gate F results: initiation and release lifecycle (TC21–TC24)](docs/GITPUBLISH-GATE-F-RESULTS.md)
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. The revised technical specification is the product architecture baseline.
+
+
+## M4 — Durable release (experimental)
+
+After preparing a release locally:
+
+```powershell
+git publish push --dry-run
+git publish push --approve PLAN-ID
+git publish recover --json
+git publish recover --resume
+```
+
+A private shared claim serializes publishers. The private branch, notes and state advance atomically at `origin`; then the exact canonical public commit advances `upstream` from the isolated store. An interrupted operation retains a local journal and can resume only when all actual refs match an expected stage. Never remove a journal or reset the state branch to clear a claim.
+
+See [M4 implementation and validation status](docs/GITPUBLISH-M4-RESULTS.md). Use disposable remotes until the acceptance gate and hosting protections are complete.
