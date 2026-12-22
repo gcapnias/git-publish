@@ -7,8 +7,11 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>git-publish</ToolCommandName>
     <PackageId>GitPublish</PackageId>
-    <Version>0.1.0-alpha.7</Version>
+    <Version>0.1.0-alpha.8</Version>
     <Description>Selective private-origin to public-upstream Git synchronization.</Description>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Skills/gitpublish.md" LogicalName="GitPublish.Skill.gitpublish.md" />
+  </ItemGroup>
 </Project>

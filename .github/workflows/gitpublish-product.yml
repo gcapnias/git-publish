@@ -34,11 +34,11 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           $version = git publish --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.7') { throw "Git subcommand did not resolve correctly" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.8') { throw "Git subcommand did not resolve correctly" }
           python tests/product/test_verify.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run M2.1 hardening and real scanner tests
@@ -79,7 +79,7 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           python tests/product/test_publish.py
@@ -106,8 +106,43 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           python tests/product/test_recovery.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  agent-readiness:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
+      - name: Validate installed skill and end-to-end workflow
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
+          python tests/product/test_agent.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload validated private preview package
+        if: matrix.os == 'ubuntu-latest' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitPublish-0.1.0-alpha.8
+          path: artifacts/GitPublish.0.1.0-alpha.8.nupkg
+          if-no-files-found: error
+          retention-days: 30

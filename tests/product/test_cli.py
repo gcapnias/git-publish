@@ -17,7 +17,7 @@ def cli(*args, code=0):
 
 def main():
     run(["dotnet", "build", str(PROJECT), "--nologo"])
-    assert "0.1.0-alpha.7" in cli("--version")
+    assert "0.1.0-alpha.8" in cli("--version")
     assert "doctor" in cli("--help")
     cli("publish", code=2)
     cli("doctor", "--bad", code=2)
