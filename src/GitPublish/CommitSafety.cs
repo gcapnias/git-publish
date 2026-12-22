@@ -147,7 +147,8 @@ internal static class CommitSafety
                 return !(field=="remote"&&value=="origin"||field=="merge"&&value=="refs/heads/"+branch);
             }).ToArray();
         }
-        return (await Canonical(config)).SequenceEqual(await Canonical(approved));
+        string[] actual=await Canonical(config), expectedEntries=await Canonical(approved);
+        return actual.SequenceEqual(expectedEntries);
     }
     private static void ManageHooks(string common,bool install,bool chain)
     {
@@ -221,7 +222,12 @@ internal static class CommitSafety
                 string tree=await Initialization.Read(c.Root,"rev-parse",commit+"^{tree}");
                 return computed.ExitCode==0&&computed.Output.Trim()==tree?"private-merge":"unsupported-resolved-merge";
             }
-            finally {Directory.Delete(scratch,true);}
+            finally
+            {
+                if(OperatingSystem.IsWindows())
+                    foreach(string file in Directory.EnumerateFiles(scratch,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+                Directory.Delete(scratch,true);
+            }
         }
         if(parents.Length!=2) return "unsupported-merge-or-root";
         string diff=await Initialization.Require(c.Root,"diff","--name-only","--no-renames","-z",parents[1],commit,"--");
