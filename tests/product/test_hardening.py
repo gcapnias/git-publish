@@ -56,7 +56,7 @@ def worktrees(root):
 def independent(root):
     corp,private,public=fixture(root,"shared")
     second=root/"developer two"
-    git(root,"clone",str(private),str(second))
+    git(root,"clone","--config","core.autocrlf=false",str(private),str(second))
     for k,v in [("user.name","Other Developer"),("user.email","other@example.invalid"),("core.autocrlf","false"),("commit.gpgsign","false")]:
         git(second,"config",k,v)
     for repo in [corp,second]:
