@@ -35,12 +35,13 @@ def shared(root):
     initialize(corp,public);gp(corp,"hooks","install")
     baseline=ref(corp);pubbase=ref(public)
     secret=commit(corp,".claude/secret.txt",b"PRIVATE_SENTINEL revised\n","Private corporate context")
-    eligible=commit(corp,"product.txt",b"line one\nline two\nline three\n","Product development private ancestry")
+    commit(corp,"product.txt",b"line one\nline two\nline three\n","Product development private ancestry")
+    eligible=commit(corp,"src/feature.txt",b"nested eligible file\n","Nested product file")
     before=immutable(corp,private,public)
     p=preview(corp,"release","--message","Version one")
-    assert p["changedPaths"]==["product.txt"] and not p["applied"]
+    assert p["changedPaths"]==["product.txt","src/feature.txt"] and not p["applied"]
     assert immutable(corp,private,public)==before
-    assert gp(corp,"diff")["changedPaths"]==["product.txt"]
+    assert gp(corp,"diff")["changedPaths"]==["product.txt","src/feature.txt"]
     gp(corp,"release","--approve","bad","--message","Version one",code=4)
     assert immutable(corp,private,public)==before
     released=approve(corp,"release",p,"--message","Version one")
@@ -52,6 +53,7 @@ def shared(root):
     assert git(paired(corp),"rev-list","--parents","-n","1",canonical).split()==[canonical,pubbase]
     assert git(corp,"cat-file","commit",canonical)==git(paired(corp),"cat-file","commit",canonical)
     assert read(paired(corp),canonical,"product.txt")=="line one\nline two\nline three"
+    assert read(paired(corp),canonical,"src/feature.txt")=="nested eligible file"
     assert read(corp,integration,".claude/secret.txt")=="PRIVATE_SENTINEL revised"
     assert not exists(paired(corp),secret) and not exists(paired(corp),eligible) and not exists(paired(corp),integration)
     protected=git(corp,"rev-parse",secret+":.claude/secret.txt")
@@ -82,10 +84,14 @@ def shared(root):
     assert read(corp,ref(corp),".claude/secret.txt")=="PRIVATE_SENTINEL revised"
     assert gp(corp,"verify")["ok"] and not exists(paired(corp),local)
     # Subsequent canonical release carries both product changes, not private ancestry.
+    git(corp,"mv","src/feature.txt","src/renamed.txt");git(corp,"commit","-m","Rename eligible file")
     p=preview(corp,"release","--message","Version two")
+    assert p["changedPaths"]==["product.txt","src/feature.txt","src/renamed.txt"]
     second=approve(corp,"release",p,"--message","Version two")["canonicalCommit"]
     assert git(paired(corp),"rev-list","--parents","-n","1",second).split()==[second,external]
     assert read(paired(corp),second,"product.txt")=="CLIENT one\nline two\nCORP three"
+    assert read(paired(corp),second,"src/renamed.txt")=="nested eligible file"
+    git(paired(corp),"show",second+":src/feature.txt",ok=False)
     assert gp(corp,"verify")["ok"]
     manual_public_push(corp);assert ref(public)==second and not exists(public,local) and not exists(public,protected)
     # Same-line conflict: no refs, private index or pairing state may change.
@@ -96,6 +102,11 @@ def shared(root):
     before=immutable(corp,private,public)
     gp(corp,"import","--dry-run",code=5)
     assert immutable(corp,private,public)==before
+    latest=ref(corp)
+    git(corp,"reset","--hard",baseline)
+    gp(corp,"verify",code=4);gp(corp,"release","--dry-run",code=4)
+    git(corp,"reset","--hard",latest)
+    assert gp(corp,"verify")["ok"]
     print("M3 repeated canonical releases, exact IDs, native three-way import, conflict and object isolation: PASS",flush=True)
 
 def initial(root,kind):
@@ -121,6 +132,10 @@ def initial(root,kind):
 
 def refusals(root):
     corp,private,public=fixture(root,"shared");initialize(corp,public);gp(corp,"hooks","install")
+    protected=commit(corp,"docs/adr/internal.txt",b"ordinary confidential material\n","Private context")
+    commit(corp,"copy.txt",b"ordinary confidential material\n","Accidental copy")
+    gp(corp,"release","--dry-run",code=4)
+    git(corp,"reset","--hard",protected)
     commit(corp,"new.txt",b"new product\n","Product")
     p=preview(corp,"release")
     commit(corp,".claude/context.txt",b"private\n","Private")
@@ -136,7 +151,12 @@ def refusals(root):
     gp(corp,"import","--dry-run",code=3)
     assert immutable(corp,private,public)==before
     assert not (corp/".git/gitpublish/sync.pending.json").exists()
-    print("M3 stale approval, metadata and historical protected path refusal: PASS",flush=True)
+    pending=corp/".git/gitpublish/sync.pending.json"
+    pending.write_text('{"simulated":true}',encoding="utf-8")
+    assert gp(corp,"status")["incomplete"]
+    gp(corp,"release","--dry-run",code=6);gp(corp,"verify",code=6)
+    pending.unlink()  # test-only synthetic intent, never a recovery procedure
+    print("M3 stale approval, metadata, protected copy/history and interrupted intent refusal: PASS",flush=True)
 
 def main():
     with tempfile.TemporaryDirectory(prefix="gitpublish sync ",ignore_cleanup_errors=True) as temp:

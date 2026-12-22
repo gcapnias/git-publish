@@ -162,7 +162,9 @@ internal static class Synchronization
                 if(cmd=="import")
                 {
                     // Materialize the independently computed merge blobs only in the corporate object store.
-                    target=await Reconcile(c,baseline,eligible,incoming,isolated,true);
+                    var materialized=await Reconcile(c,baseline,eligible,incoming,isolated,true);
+                    if(Changed(target,materialized).Count!=0)throw new InitException("Reconciled tree changed after approval.",6);
+                    target=materialized;
                     integrated=Combine(c,privateTree,target);
                 }
                 string tree=await BuildTree(c.Root,integrated);
@@ -175,6 +177,7 @@ internal static class Synchronization
                     "-c","filter.lfs.process=","-c","filter.lfs.clean=","-c","filter.lfs.smudge=","-c","filter.lfs.required=false",
                     "merge","--ff-only","--no-overwrite-ignore",integration);
                 if(await CommitSafety.Ref(c.Root,"HEAD")!=integration)throw new InitException("Private integration ref changed.",6);
+                await Clean(c with {Head=integration});
                 await CommitSafety.Mark(c with {Head=integration},integration);
                 await Initialization.Require(pair,"fetch","--no-tags","--no-write-fetch-head","--",isolated,RefName(c));
                 await Initialization.Require(pair,"update-ref",RefName(c),canonical,checkpoint.PublicHead??Zero(canonical));
@@ -325,7 +328,7 @@ internal static class Synchronization
                     var merged=await Git.RunAsync(scratch,"merge-file","-p","--",left,ancestor,right);
                     if(merged.ExitCode!=0)throw new InitException("Conflicting eligible edits; review required.",5);
                     await ScanMetadata(c,merged.Output);
-                    if(merged.Output.StartsWith("version https://git-lfs.github.com/spec/v1"))throw new InitException("Unsupported merged LFS pointer.",3);
+                    if(Encoding.UTF8.GetByteCount(merged.Output)>4*1024*1024||merged.Output.StartsWith("version https://git-lfs.github.com/spec/v1"))throw new InitException("Unsupported merged LFS pointer.",3);
                     var hash=await Git.RunInputAsync(c.Root,merged.Output,write?["hash-object","-w","--stdin"]:["hash-object","--stdin"]);
                     if(hash.ExitCode!=0||!CommitSafety.Oid(hash.Output.Trim()))throw new InitException("Cannot hash reconciled text.");
                     selected=new("100644",hash.Output.Trim());

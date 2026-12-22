@@ -279,6 +279,10 @@ internal static class CommitSafety
         string pairRoot=Path.Combine(c.Common,"gitpublish","public");
         await Initialization.ValidateIsolation(pairRoot);
         var sync=Synchronization.Load(c);
+        if(c.Branch==c.State.Branch&&sync.Receipts.Count>0&&
+            ((await Git.RunAsync(c.Root,"merge-base","--is-ancestor",sync.Receipts[^1].Merge,c.Head)).ExitCode!=0||
+             (await Git.RunAsync(c.Root,"merge-base","--is-ancestor",sync.PublicHead!,c.Head)).ExitCode!=0))
+            throw new InitException("Accepted integration is missing from corporate history; review reset or rewrite.");
         if(await Ref(pairRoot,"HEAD")!=sync.PublicHead)
             throw new InitException("Paired public head changed outside an approved operation.");
         var knownPublic=new HashSet<string>(StringComparer.Ordinal);
