@@ -1,6 +1,6 @@
 # M4 — Durable remote publication
 
-Version: 0.1.0-alpha.6. Implementation candidate; Linux acceptance passed, Windows acceptance pending.
+Version: 0.1.0-alpha.6. Bounded distributed-publication acceptance passed on Windows and Linux. Local preparation recovery and production hosting readiness remain open.
 
 ## Workflow
 
@@ -45,7 +45,7 @@ Prepared release receipts must identify the operation as a release (alpha.6 or l
 - concurrent client advance: stop, no overwrite or claim theft;
 - assert the actual public repository contains canonical IDs and no private commits, blobs, notes or state ref.
 
-Local environment has no .NET SDK; Python syntax and native Git push/fetch primitives were checked here. The .NET build and acceptance suite must run in CI before declaring M4 passed.
+Local environment has no .NET SDK; Python syntax and native Git push/fetch primitives were checked here. The .NET build and acceptance suite ran in CI; see the verified evidence below.
 
 
 ## CI evidence
@@ -62,3 +62,22 @@ Ubuntu job 157833546105 passed all build, packaging, prior regression tests and 
 - concurrent client advance: no overwrite or claim theft.
 
 Windows job 157833545447 passed build, packaging, prior regressions, atomic fault recovery and repeated release. The termination harness failed because Windows taskkill /T returned exit 255, before the recovery assertion. The updated harness terminates the actual installed apphost, releases the rejecting receive hook, and checks restart. The dedicated M4 matrix runs independently of the earlier regressions.
+
+
+### Corrected acceptance run
+
+Harness/CI commit: `bbf27769f3475e76661c2e6e08eacf27bd7c2c79` (no product code changes).
+[Product CI run 51114714281](https://github.com/gcapnias/git-publish/actions/runs/51114714281).
+
+| Case | Linux | Windows |
+|---|---|---|
+| Atomic rejection, upstream rejection and completion recovery | PASS | PASS |
+| Repeated publication after client import | PASS | PASS |
+| Actual publisher termination and restart | PASS | PASS |
+| Concurrent developers: exactly one publication, no loser objects | PASS | PASS |
+| Concurrent client advance: no overwrite or claim theft | PASS | PASS |
+
+Dedicated durability jobs 157844082517 (Ubuntu) and 157844082604 (Windows) completed successfully.
+All pre-M4 product regressions passed on both platforms in the original implementation run; the corrected run also passed the full Ubuntu smoke job and its Windows regression rerun was still executing at the time of this report. All remotes in these tests were disposable bare repositories.
+
+Recommendation: M4.1 should address interrupted local preparation, orphan-owner reviewed recovery, server-side protections and a provider-backed private test before M5 agent onboarding. Do not equate this bounded experimental acceptance with production readiness.
