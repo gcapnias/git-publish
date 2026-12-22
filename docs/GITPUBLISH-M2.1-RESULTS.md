@@ -1,6 +1,6 @@
 # M2.1 — Commit safety hardening
 
-Version: 0.1.0-alpha.4. Implementation submitted to cross-platform CI.
+Version: 0.1.0-alpha.4. Accepted on Windows and Linux for the bounded M2.1 scope.
 
 ## Worktrees and hooks
 
@@ -26,6 +26,16 @@ git publish verify --json
 ```
 
 The executable path and SHA-256 are persisted in private Git metadata. Configuration runs clean and synthetic-positive probes. Only eligible blob text and eligible/public commit messages are sent to the local scanner via stdin; no protected paths, credentials, scanner output or findings are printed. Execution uses an empty temporary working directory, removes Gitleaks config environment overrides, ignores inline allow directives, redacts output and fails closed on nonzero/error/changed executable. Scanner configuration is optional for M2.1 experimentation, but once configured it is required. Publication readiness remains false. Gitleaks is not exhaustive; stdin does not preserve filename-dependent rules and cannot assure detection of copied/transformed confidential data. External scanner is a trusted executable; no OS sandbox is provided.
+
+## CI evidence
+
+[Final product CI run 51102418167](https://github.com/gcapnias/git-publish/actions/runs/51102418167) passed on Ubuntu and Windows at commit `18b4c500c3dab4e33fb152d64697549b3003798b`. Both matrix jobs passed CLI smoke, M1 initialization, packaging, prior native M2 tests, and all three hardening groups:
+
+- Worktrees, chained hooks, amend, rebase and clean merge.
+- Divergent developer notes union and deletion refusal.
+- Real Gitleaks scanner and bypass detection.
+
+The initial CI run caught an async span compiler error; the corrected implementation passed Linux and the Windows worktree group in [run 51101338937](https://github.com/gcapnias/git-publish/actions/runs/51101338937). The Windows second-developer fixture then failed because the clone inherited CRLF conversion before its local configuration was set. The final run fixes only the fixture's clone-time configuration, leaving the implementation unchanged. The local execution environment has no .NET SDK; actual compilation and product tests were executed in CI.
 
 ## Acceptance and residual limitations
 
