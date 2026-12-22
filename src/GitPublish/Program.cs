@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.6";
+    internal const string Version = "0.1.0-alpha.7";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -32,9 +32,9 @@ internal static class Cli
                git publish import|release --dry-run | --approve <plan-id> [--message TEXT]
         diff    Alias for release preview.
         push    Preview/approve publication of a prepared release.
-               git publish push --dry-run | --approve <plan-id>
+               git publish push --dry-run | --approve <plan-id> [--backup <private-directory>]
         recover Inspect or resume an interrupted publication.
-               git publish recover [--resume | --abandon] [--json]
+               git publish recover [--resume | --abandon] [--backup <private-directory>] [--json]
         """;
 
     public static async Task<int> RunAsync(string[] args)

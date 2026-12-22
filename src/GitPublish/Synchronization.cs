@@ -7,6 +7,9 @@ internal static class Synchronization
     internal sealed record Checkpoint(string? PublicHead,List<Receipt> Receipts);
     private sealed record Plan(string PlanId,string Operation,string PrivateHead,string? PublicHead,string? RemoteHead,
         string? NotesHead,int ChangedFiles,List<string> ChangedPaths,bool CanApply,bool NoChange,bool Applied,bool PendingPublication,string? CanonicalCommit,string? IntegrationCommit);
+    private sealed record Preparation(int Schema,string Id,string Operation,string PrivateHead,string? PublicHead,string? Remote,
+        string? Notes,string Canonical,string Integration,string NextNotes,string Checkpoint,string Config,string Scanner,
+        string OriginId,string UpstreamId,string Policy);
     private static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,PropertyNameCaseInsensitive=true,WriteIndented=true};
     private static string Meta(CommitSafety.Context c,string name)=>Path.Combine(c.Common,"gitpublish",name);
     internal static string Pair(CommitSafety.Context c)=>Meta(c,"public");
@@ -81,7 +84,7 @@ internal static class Synchronization
                 throw new InitException("Upstream branch disappeared; review required.");
             string? notes=await CommitSafety.Ref(c.Root,"refs/notes/gitpublish");
             string scratch=Directory.CreateTempSubdirectory("gitpublish-sync-").FullName;
-            bool retainScratch=false;
+
             try
             {
                 string isolated=Path.Combine(scratch,"public");
@@ -136,6 +139,7 @@ internal static class Synchronization
                 if(noChange){Print(plan with {Applied=false},json);return 0;}
                 // Use a cooperative local lock and fail-closed intent; full recovery/remote claim is M4.
                 using var opLock=new FileStream(Meta(c,"sync.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+                _=await CommitSafety.Open(root);
                 await Recheck(c,checkpoint,url,remote,notes);
                 string canonical;
                 if(cmd=="release")
@@ -153,48 +157,150 @@ internal static class Synchronization
                     await ScanPublic(c,isolated,canonical);
                 }
                 else canonical=remote!;
-                // Inbound fetch is from a public-only store, never from corporate to public.
+                // Prepare exact objects in both stores without changing their working refs.
                 await Recheck(c,checkpoint,url,remote,notes);
-                WriteNew(Meta(c,"sync.pending.json"),new {plan=id,operation=cmd,privateHead=c.Head,publicHead=checkpoint.PublicHead,canonical,remote,notes,scratch});
-                retainScratch=true;
                 await Initialization.Require(c.Root,"fetch","--no-tags","--no-write-fetch-head","--",isolated,RefName(c));
                 if(await Initialization.Read(c.Root,"rev-parse",canonical+"^{commit}")!=canonical)
                     throw new InitException("Canonical object transfer failed.",6);
                 if(cmd=="import")
                 {
-                    // Materialize the independently computed merge blobs only in the corporate object store.
                     var materialized=await Reconcile(c,baseline,eligible,incoming,isolated,true);
                     if(Changed(target,materialized).Count!=0)throw new InitException("Reconciled tree changed after approval.",6);
-                    target=materialized;
-                    integrated=Combine(c,privateTree,target);
+                    integrated=Combine(c,privateTree,materialized);
                 }
                 string tree=await BuildTree(c.Root,integrated);
                 string integration=await Initialization.Read(c.Root,"commit-tree",tree,"-p",c.Head,"-p",canonical,"--no-gpg-sign","-m","GitPublish private integration");
-                var receipt=new Receipt(integration,c.Head,canonical,checkpoint.PublicHead,cmd);
-                await Recheck(c,checkpoint,url,remote,notes);
-                // Disable hooks only for this controlled fast-forward; explicit verification + note below.
-                string emptyHooks=Path.Combine(scratch,"empty-hooks");Directory.CreateDirectory(emptyHooks);
-                await Initialization.Require(c.Root,"-c","core.hooksPath="+emptyHooks,
-                    "-c","filter.lfs.process=","-c","filter.lfs.clean=","-c","filter.lfs.smudge=","-c","filter.lfs.required=false",
-                    "merge","--ff-only","--no-overwrite-ignore",integration);
-                if(await CommitSafety.Ref(c.Root,"HEAD")!=integration)throw new InitException("Private integration ref changed.",6);
-                await Clean(c with {Head=integration});
-                await CommitSafety.Mark(c with {Head=integration},integration);
+                string nextNotes=await CommitSafety.PrepareNote(c,notes,integration);
                 await Initialization.Require(pair,"fetch","--no-tags","--no-write-fetch-head","--",isolated,RefName(c));
-                await Initialization.Require(pair,"update-ref",RefName(c),canonical,checkpoint.PublicHead??Zero(canonical));
-                var updated=new Checkpoint(canonical,[..checkpoint.Receipts,receipt]);
-                WriteAtomic(Meta(c,"sync.json"),updated);
-                if(!(await CommitSafety.Verify(c with {Head=integration},false)).Ok)
-                    throw new InitException("Post-integration verification failed; preserve recovery intent.",6);
-                File.Delete(Meta(c,"sync.pending.json"));retainScratch=false;
+                await Recheck(c,checkpoint,url,remote,notes);
+                var preparation=new Preparation(1,id,cmd,c.Head,checkpoint.PublicHead,remote,notes,canonical,integration,nextNotes,
+                    CheckpointHash(checkpoint),ConfigHash(c),ScannerHash(c),
+                    await RemoteId(c,c.Origin),await RemoteId(c,url),c.Policy.Fingerprint);
+                // Pin each exact object before publishing the local journal. No working ref has moved.
+                await Pin(c.Root,preparation,"integration",integration);
+                await Pin(c.Root,preparation,"notes",nextNotes);
+                await Pin(pair,preparation,"public",canonical);
+                WriteAtomic(Meta(c,"sync.pending.json"),preparation,false);
+                await FinishPreparation(c,preparation,true);
                 Print(plan with {Applied=true,PendingPublication=cmd=="release",CanonicalCommit=canonical,IntegrationCommit=integration,PublicHead=canonical},json);
                 return 0;
             }
-            finally{if(!retainScratch)Initialization.DeleteOwned(scratch);}
+            finally{Initialization.DeleteOwned(scratch);}
         }
         catch(InitException ex){Print(new {ok=false,publicationReady=false,error=ex.Message},json);return ex.ExitCode;}
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException)
         {Print(new {ok=false,publicationReady=false,error="Synchronization stopped; inspect local status and preserve any recovery intent."},json);return 4;}
+    }
+
+    private static string CheckpointHash(Checkpoint c)=>Initialization.Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(c,Json)));
+    private static string ConfigHash(CommitSafety.Context c)=>Initialization.Hash(File.ReadAllBytes(Path.Combine(c.Common,"config")));
+    private static string ScannerHash(CommitSafety.Context c)=>File.Exists(Meta(c,"scanner.json"))?Initialization.Hash(File.ReadAllBytes(Meta(c,"scanner.json"))):"";
+    private static async Task<string> RemoteId(CommitSafety.Context c,string url)=>Initialization.Hash(Encoding.UTF8.GetBytes(await Initialization.NormalizeRemote(c.Root,url)));
+    private static string PinName(Preparation p,string kind)=>"refs/gitpublish/preparation/"+p.Integration+"/"+kind;
+    private static async Task Pin(string repo,Preparation p,string kind,string oid)
+    {
+        string name=PinName(p,kind);
+        if(await CommitSafety.Ref(repo,name)!=oid)await Initialization.Require(repo,"update-ref",name,oid,Zero(oid));
+    }
+    private static Preparation LoadPreparation(CommitSafety.Context c)
+    {
+        var p=JsonSerializer.Deserialize<Preparation>(File.ReadAllText(Meta(c,"sync.pending.json")),Json)
+            ??throw new InitException("Invalid preparation journal.",6);
+        if(p.Schema!=1||p.Operation is not ("release" or "import")||
+            new[]{p.PrivateHead,p.Canonical,p.Integration,p.NextNotes}.Any(x=>x is null||!CommitSafety.Oid(x))||
+            new[]{p.PublicHead,p.Remote,p.Notes}.Any(x=>x is not null&&!CommitSafety.Oid(x)))
+            throw new InitException("Unsupported/invalid preparation journal; preserve for review.",6);
+        return p;
+    }
+    private static async Task<string> PreparationStage(CommitSafety.Context c,Preparation p)
+    {
+        string? head=await CommitSafety.Ref(c.Root,"HEAD"), notes=await CommitSafety.Ref(c.Root,"refs/notes/gitpublish"), pub=await CommitSafety.Ref(Pair(c),"HEAD");
+        var checkpoint=Load(c);
+        bool original=CheckpointHash(checkpoint)==p.Checkpoint;
+        bool completed=checkpoint.PublicHead==p.Canonical&&checkpoint.Receipts.LastOrDefault()==new Receipt(p.Integration,p.PrivateHead,p.Canonical,p.PublicHead,p.Operation)&&
+            CheckpointHash(new Checkpoint(p.PublicHead,checkpoint.Receipts.Take(checkpoint.Receipts.Count-1).ToList()))==p.Checkpoint;
+        if(head==p.PrivateHead&&notes==p.Notes&&pub==p.PublicHead&&original)return "prepared";
+        if(head==p.Integration&&notes==p.Notes&&pub==p.PublicHead&&original)return "integrated";
+        if(head==p.Integration&&notes==p.NextNotes&&pub==p.Canonical&&completed)return "complete";
+        if(head==p.Integration&&notes==p.NextNotes&&pub==p.Canonical&&original)return "paired";
+        if(head==p.Integration&&notes==p.NextNotes&&pub==p.PublicHead&&original)return "noted";
+        throw new InitException("Unexpected local preparation refs; preserve journal and working tree.",6);
+    }
+    private static async Task FinishPreparation(CommitSafety.Context c,Preparation p,bool apply)
+    {
+        string pair=Pair(c),url=await PublicUrl(c);
+        await Clean(c);
+        if(p.Policy!=c.Policy.Fingerprint||p.Config!=ConfigHash(c)||p.Scanner!=ScannerHash(c)||
+            p.OriginId!=await RemoteId(c,c.Origin)||p.UpstreamId!=await RemoteId(c,url)||
+            await Initialization.Probe(pair,url,c.State.Branch)!=p.Remote)
+            throw new InitException("Preparation identity, policy, scanner or upstream changed.",6);
+        if(await CommitSafety.Ref(c.Root,PinName(p,"integration"))!=p.Integration||
+            await CommitSafety.Ref(c.Root,PinName(p,"notes"))!=p.NextNotes||
+            await CommitSafety.Ref(pair,PinName(p,"public"))!=p.Canonical)
+            throw new InitException("Preparation objects are not pinned as expected.",6);
+        var known=Lines(await Initialization.Require(pair,"rev-list",p.Canonical)).ToHashSet(StringComparer.Ordinal);
+        var receipt=new Receipt(p.Integration,p.PrivateHead,p.Canonical,p.PublicHead,p.Operation);
+        if(!await ValidateReceipt(c,receipt,known))throw new InitException("Prepared integration tree or parents differ.",6);
+        if(p.Operation=="release")
+        {
+            if(p.Remote!=p.PublicHead||await Initialization.Read(pair,"rev-list","--parents","-n","1",p.Canonical)!=p.Canonical+(p.PublicHead is null?"":" "+p.PublicHead)||
+                Changed(Eligible(c,await Initialization.Tree(c.Root,p.PrivateHead)),await Initialization.Tree(pair,p.Canonical)).Count!=0)
+                throw new InitException("Release snapshot does not match approval.",6);
+        }
+        else if(p.Remote!=p.Canonical)throw new InitException("Import SHA changed.",6);
+        await ScanPublic(c with {Head=p.Integration},pair,p.Canonical);
+        var oldNotes=await CommitSafety.ReadNotes(c,p.Notes);
+        var next=await CommitSafety.ReadNotes(c,p.NextNotes);
+        if(next.Count!=oldNotes.Count+1||!next.TryGetValue(p.Integration,out string? marked)||await Initialization.Blob(c.Root,marked)!="Private\n"||
+            oldNotes.Any(x=>!next.TryGetValue(x.Key,out var value)||value!=x.Value)||
+            await Initialization.Read(c.Root,"rev-list","--parents","-n","1",p.NextNotes)!=p.NextNotes+(p.Notes is null?"":" "+p.Notes))
+            throw new InitException("Prepared notes do not preserve prior notes.",6);
+        while(true)
+        {
+            c=await CommitSafety.Open(c.Root,true);await Clean(c);
+            if(p.Config!=ConfigHash(c)||p.Scanner!=ScannerHash(c)||p.Policy!=c.Policy.Fingerprint||
+                p.OriginId!=await RemoteId(c,c.Origin)||p.UpstreamId!=await RemoteId(c,await PublicUrl(c)))
+                throw new InitException("Preparation configuration changed during recovery.",6);
+            if(await Initialization.Probe(pair,url,c.State.Branch)!=p.Remote)throw new InitException("Upstream changed during preparation.",6);
+            string stage=await PreparationStage(c,p);
+            if(!apply){Print(new{ok=true,incomplete=true,kind="preparation",stage,canonicalCommit=p.Canonical,integrationCommit=p.Integration},true);return;}
+            switch(stage)
+            {
+                case "prepared":
+                    string emptyHooks=Path.Combine(c.Common,"gitpublish","preparation-empty-hooks");
+                    Directory.CreateDirectory(emptyHooks);
+                    if((File.GetAttributes(emptyHooks)&FileAttributes.ReparsePoint)!=0||Directory.EnumerateFileSystemEntries(emptyHooks).Any())
+                        throw new InitException("Controlled merge hook directory is not empty.",6);
+                    await Initialization.Require(c.Root,"-c","core.hooksPath="+emptyHooks,
+                        "-c","filter.lfs.process=","-c","filter.lfs.clean=","-c","filter.lfs.smudge=","-c","filter.lfs.required=false",
+                        "merge","--ff-only","--no-overwrite-ignore",p.Integration);
+                    break;
+                case "integrated":
+                    await Initialization.Require(c.Root,"update-ref","refs/notes/gitpublish",p.NextNotes,p.Notes??Zero(p.NextNotes));break;
+                case "noted":
+                    await Initialization.Require(pair,"update-ref",RefName(c),p.Canonical,p.PublicHead??Zero(p.Canonical));break;
+                case "paired":
+                    var old=Load(c);WriteAtomic(Meta(c,"sync.json"),new Checkpoint(p.Canonical,[..old.Receipts,receipt]));break;
+                case "complete":
+                    if(!(await CommitSafety.Verify(c,false)).Ok)throw new InitException("Post-integration verification failed; preserve recovery intent.",6);
+                    File.Delete(Meta(c,"sync.pending.json"));
+                    await Git.RunAsync(c.Root,"update-ref","-d",PinName(p,"integration"),p.Integration);
+                    await Git.RunAsync(c.Root,"update-ref","-d",PinName(p,"notes"),p.NextNotes);
+                    await Git.RunAsync(pair,"update-ref","-d",PinName(p,"public"),p.Canonical);
+                    return;
+            }
+        }
+    }
+    internal static async Task RecoverPreparation(CommitSafety.Context c,bool resume,bool json)
+    {
+        if(resume)
+        {
+            using var opLock=new FileStream(Meta(c,"sync.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            c=await CommitSafety.Open(c.Root,true);
+            var p=LoadPreparation(c);await FinishPreparation(c,p,true);
+            Print(new{ok=true,applied=true,kind="preparation",canonicalCommit=p.Canonical,integrationCommit=p.Integration},json);
+        }
+        else await FinishPreparation(c,LoadPreparation(c),false);
     }
 
     internal static async Task Clean(CommitSafety.Context c)
@@ -411,8 +517,8 @@ internal static class Synchronization
         using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         JsonSerializer.Serialize(file,value,Json);file.Flush(true);
     }
-    private static void WriteAtomic<T>(string path,T value)
+    private static void WriteAtomic<T>(string path,T value,bool replace=true)
     {
-        string temp=path+"."+Guid.NewGuid().ToString("N");WriteNew(temp,value);File.Move(temp,path,true);
+        string temp=path+"."+Guid.NewGuid().ToString("N");WriteNew(temp,value);File.Move(temp,path,replace);
     }
 }

@@ -1,0 +1,45 @@
+# M4.1 — Publication hardening
+
+Version: 0.1.0-alpha.7. Candidate pending CI.
+
+## Local preparation recovery
+
+The M3 release/import preparation now creates and pins the exact canonical, integration and notes objects before changing working refs. The flushed local journal records the original checkpoint, expected and target OIDs, configuration, policy, scanner and remote identities. Recovery observes the actual ref tuple, validates the canonical graph, integration receipt and notes preservation, and resumes the next step.
+
+`git publish recover --json` inspects a pending local preparation; `git publish recover --resume` continues a clean matching transition. It can recover from an interruption before integration, after integration, after notes, after paired public ref update, or after checkpoint recording. A dirty or unexpected ref/index state is preserved and refused. An interrupted native checkout that leaves a dirty tree, physical power loss and pre-alpha.7 preparation journals require reviewed recovery; no destructive reset is automatic.
+
+## Recovery from a different workstation
+
+When approving publication, request a private recovery copy **before any remote push**:
+
+```powershell
+git publish push --dry-run
+git publish push --approve PLAN-ID --backup D:\PrivateRecovery\release-42
+```
+
+The path must be a new absolute directory outside a standalone corporate checkout, on private storage under the operator's control. The copy contains the private Git object database and metadata, exact pinned publication state, separate public Git object database, notes, hooks and checked-out tracked files. It does not copy untracked/ignored working files. The copy is sensitive: use an encrypted, access-controlled storage location; do not put it in a client-visible or public location. Windows storage inherits the parent ACL; GitPublish does not provision ACLs or encryption. Local bare remote paths and configured scanner executables must be accessible at the same identity/path on the recovery workstation. Linked worktrees, alternates, active Git locks and custom worktree configuration are refused.
+
+If the original workstation is unavailable, fence it (stop its publisher / revoke its credentials as appropriate), restore the copy to a private location and run `git publish recover --json` then `git publish recover --resume`. This is the *same* journal and claim, not a new owner or automatic takeover. Remote CAS still prevents divergent publication. If the remote has unexpected refs, recovery refuses. A copy failure occurs before any claim attempt; abandon the unacquired journal or explicitly retry recovery with a new backup destination. Backup retention is the operator's responsibility. The copy may retain private history and local configuration; never send it upstream.
+
+Without a usable recovery copy, an orphaned claim still requires administrative review and fencing. No timeout or automatic stealing is introduced.
+
+## Native pre-push hooks
+
+Controlled publication now invokes ordinary Git push hooks, including M2.1 chained user hooks. The managed hook accepts only the exact stage-specific approved private ref updates from the journal, including expected old OIDs, and blocks unrelated refspecs. A chained user hook can veto a claim or transaction; the journal remains recoverable. Public-store native hooks also run if present. Local integration's controlled fast-forward still bypasses native merge hooks and explicitly verifies afterward. Custom hook paths remain unsupported.
+
+## Provider validation
+
+The dedicated GitHub Actions provider probe uses synthetic root commits and unique private test refs in the existing **private** GitPublish repository; no application branch or customer repository is changed. It tests atomic branch/state/notes pushes, stale explicit lease rejection and fast-forward CAS, then deletes only its own synthetic refs using their expected hashes. The token is scoped to the isolated job. No actual public repository or cross-provider pairing is configured. The full product protocol still uses disposable local bare pairs for acceptance.
+
+Provider deployment checklist:
+- Private origin must restrict deletion and non-fast-forward rewriting of the state branch; limit writers, including bypass roles. Use GitHub branch rulesets where available (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
+- Confirm atomic updates of corporate branch, notes and state using the actual publishing identity. If the server refuses atomic push, stop; do not fall back to separate pushes.
+- Require public fast-forward publication and use separate least-privilege credentials. Forbid direct corporate-to-public pushes by policy/permissions; local hooks are not a security boundary.
+- Configure server protections for both hosting providers before using real client data. No repository rules or default branches are changed by the probe.
+- See native Git push and hook semantics: https://git-scm.com/docs/git-push and https://git-scm.com/docs/githooks.
+
+## Acceptance
+
+New Python suite `tests/product/test_recovery.py` tests interrupted notes and paired-ref transitions, dirty/tampered journal refusal, exact SHA replay, user pre-push veto and recovery from an independently copied repository after the original is removed. CI also reruns all prior product regressions and M4 remote durability. The .NET SDK is unavailable in the local workspace; actual compilation and product tests run in GitHub Actions.
+
+Remaining: power-loss and dirty partial Git checkout repair, backup-free orphan recovery, separate actual public/other-provider end-to-end testing and production protections.

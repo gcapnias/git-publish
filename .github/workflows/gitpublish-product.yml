@@ -34,11 +34,11 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.6 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           $version = git publish --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.6') { throw "Git subcommand did not resolve correctly" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.7') { throw "Git subcommand did not resolve correctly" }
           python tests/product/test_verify.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run M2.1 hardening and real scanner tests
@@ -79,8 +79,35 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.6 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           python tests/product/test_publish.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  recovery-hardening:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
+      - name: Run M4.1 recovery hardening tests
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.7 GitPublish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
+          python tests/product/test_recovery.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

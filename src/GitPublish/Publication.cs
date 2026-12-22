@@ -157,7 +157,7 @@ internal static class Publication
         foreach(var u in updates)await FastForward(repo,u.Old,u.New);
         foreach(var u in updates)
             if(await Probe(repo,remote,u.Ref)!=u.Old)throw Stop("Remote ref changed before push; preserve journal.");
-        var args=new List<string>{"push","--no-verify","--no-follow-tags","--recurse-submodules=no","--no-signed"};
+        var args=new List<string>{"push","--no-follow-tags","--recurse-submodules=no","--no-signed"};
         if(atomic)args.Add("--atomic");
         foreach(var u in updates)args.Add("--force-with-lease="+u.Ref+":"+(u.Old??""));
         args.Add(remote);
@@ -173,6 +173,36 @@ internal static class Publication
         if(r==new Refs(p.Corporate,p.Notes,p.Public,j.PrivatePushed))return "public-pushed";
         if(r==new Refs(p.Corporate,p.Notes,p.Public,j.Complete))return "complete";
         return "unexpected";
+    }
+    internal static async Task<int> AuthorizePush(CommitSafety.Context c,string[] args)
+    {
+        if(args.Length!=2||args[0]!="origin"||args[1]!=c.Origin)throw Stop("Publication may only push to the private origin.");
+        var j=Load(PathFor(c));var p=j.Plan;
+        if(c.Head!=p.Corporate||await CommitSafety.Ref(c.Root,Notes)!=p.Notes||
+            Hash(await Initialization.NormalizeRemote(c.Root,c.Origin))!=p.OriginId||
+            Hash(await Initialization.NormalizeRemote(c.Root,await Synchronization.PublicUrl(c)))!=p.UpstreamId||
+            Scanner(c)!=p.Scanner||c.Policy.Fingerprint!=p.Policy||c.Branch!=p.Branch)
+            throw Stop("Publication hook identity or local refs changed.");
+        var current=await Observe(c);
+        (string Ref,string? Old,string New)[] expected=Stage(j,current) switch
+        {
+            "before-claim"=>[(State,p.Before.State,j.Claim)],
+            "claimed"=>[(Branch(c),p.Before.Corporate,p.Corporate),(Notes,p.Before.Notes,p.Notes),(State,j.Claim,j.PrivatePushed)],
+            "public-pushed"=>[(State,j.PrivatePushed,j.Complete)],
+            _=>throw Stop("Publication does not authorize a private push at this stage.")
+        };
+        var required=expected.Where(x=>x.Old!=x.New).ToDictionary(x=>x.Ref,StringComparer.Ordinal);
+        string? row;
+        while((row=Console.ReadLine()) is not null)
+        {
+            var f=row.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            if(f.Length!=4||!required.Remove(f[2],out var change)||f[1]!=change.New||
+                f[3]!=(change.Old??new string('0',change.New.Length)))
+                throw Stop("Push refspec differs from the exact publication transition.");
+            await FastForward(c.Root,change.Old,change.New);
+        }
+        if(required.Count!=0||await Observe(c)!=current)throw Stop("Publication push did not include exactly the approved transition.");
+        return 0;
     }
     private static async Task Resume(CommitSafety.Context c,Journal j)
     {
@@ -211,7 +241,7 @@ internal static class Publication
         try
         {
             string cmd=args[0],root=Environment.CurrentDirectory;
-            string? approval=null;bool preview=false,resume=false,abandon=false,repo=false,jsonSeen=false;
+            string? approval=null,backup=null;bool preview=false,resume=false,abandon=false,repo=false,jsonSeen=false;
             for(int i=1;i<args.Length;i++)
                 switch(args[i])
                 {
@@ -219,14 +249,18 @@ internal static class Publication
                     case "--json" when !jsonSeen:jsonSeen=true;break;
                     case "--dry-run" when cmd=="push"&&!preview:preview=true;break;
                     case "--approve" when cmd=="push"&&approval is null&&i+1<args.Length:approval=args[++i];break;
+                    case "--backup" when backup is null&&i+1<args.Length:backup=args[++i];break;
                     case "--resume" when cmd=="recover"&&!resume:resume=true;break;
                     case "--abandon" when cmd=="recover"&&!abandon:abandon=true;break;
                     default:throw new InitException("Invalid publication arguments.",2);
                 }
-            if(cmd=="push"&&preview==(approval is not null)||resume&&abandon)throw new InitException("Choose exactly one publication action.",2);
+            if(cmd=="push"&&preview==(approval is not null)||resume&&abandon||backup is not null&&(preview||cmd=="recover"&&!resume))throw new InitException("Choose exactly one publication action.",2);
             var c=await CommitSafety.Open(root,cmd=="recover");
             if(File.Exists(Path.Combine(c.Common,"gitpublish","sync.pending.json")))
-                throw Stop("Local M3 preparation was interrupted; preserve scratch and obtain reviewed recovery.");
+            {
+                if(cmd!="recover"||abandon||backup is not null)throw Stop("Resume or inspect the local preparation before publication.");
+                await Synchronization.RecoverPreparation(c,resume,json);return 0;
+            }
             string path=PathFor(c);
             if(cmd=="recover"&&!resume&&!abandon)
             {
@@ -253,6 +287,11 @@ internal static class Publication
                     if(prior.Stage!="complete"||prior.Plan.OriginId!=p.OriginId||prior.Plan.UpstreamId!=p.UpstreamId||
                         prior.Plan.Branch!=p.Branch||prior.Plan.Policy!=p.Policy)
                         throw Stop("Private claim is active or belongs to a different pairing; no automatic takeover.");
+                    if(p.Before.Corporate is null||p.Before.Notes is null||p.Before.Public is null)
+                        throw Stop("Previously completed branch or notes disappeared.");
+                    await FastForward(c.Root,prior.Plan.Corporate,p.Before.Corporate);
+                    await FastForward(c.Root,prior.Plan.Notes,p.Before.Notes);
+                    await FastForward(Synchronization.Pair(c),prior.Plan.Public,p.Before.Public);
                 }
                 string owner=Guid.NewGuid().ToString("N");
                 string claim=await MakeState(c,p,owner,"claimed",p.Before.State);
@@ -280,6 +319,13 @@ internal static class Publication
                         throw Stop("Cannot abandon an acquired or uncertain claim; preserve journal.");
                 }
                 File.Delete(path);await Git.RunAsync(c.Root,"update-ref","-d",Pin(journal),journal.Complete);Print(new{ok=true,abandoned=true},json);return 0;
+            }
+            if(backup is not null)
+            {
+                await ValidateJournal(c,journal);
+                await RecoveryCopy.Create(c,backup);
+                var restored=await CommitSafety.Open(backup,true);
+                await ValidateJournal(restored,Load(PathFor(restored)));
             }
             await Resume(c,journal);
             Print(new{ok=true,applied=true,operation=journal.Operation,canonicalCommit=journal.Plan.Public,privateCommit=journal.Plan.Corporate},json);return 0;

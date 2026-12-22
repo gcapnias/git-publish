@@ -1,0 +1,28 @@
+name: GitPublish private provider probe
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'tests/product/test_provider.py'
+      - '.github/workflows/gitpublish-provider.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  github-ref-probe:
+    if: github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate provider primitives on unique private synthetic refs
+        env:
+          GITPUBLISH_PRIVATE_PROBE: 'true'
+        run: python tests/product/test_provider.py

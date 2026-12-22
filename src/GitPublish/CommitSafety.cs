@@ -37,7 +37,13 @@ internal static class CommitSafety
             if(cmd=="hook")
             {
                 if(args.Length<2||!HookNames.Contains(args[1])) throw new InitException("Unknown hook.",2);
-                var ctx=await Open(directory);
+                var ctx=await Open(directory,args[1]=="pre-push");
+                if(args[1]=="pre-push")
+                {
+                    if(File.Exists(Path.Combine(ctx.Common,"gitpublish","sync.pending.json")))throw new InitException("Preparation incomplete; recover first.",6);
+                    if(File.Exists(Path.Combine(ctx.Common,"gitpublish","publication.json")))
+                        return await Publication.AuthorizePush(ctx,args[2..]);
+                }
                 return await Hook(ctx,args[1],args[2..]);
             }
             string? action=cmd is "hooks" or "notes" or "scanner" ? args.ElementAtOrDefault(1) : null;
@@ -104,7 +110,7 @@ internal static class CommitSafety
     internal static async Task<Context> Open(string directory,bool allowPending=false)
     {
         var (root,gitDir,common)=await Locate(directory);
-        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete M3 operation; inspect status and preserve state for recovery.",6);
+        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete preparation; use git publish recover.",6);
         if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","publication.json")))throw new InitException("Incomplete publication; use git publish recover.",6);
         var state=JsonSerializer.Deserialize<Initialization.State>(File.ReadAllText(Path.Combine(common,"gitpublish","state.json")),
             new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InitException("Invalid pairing state.");
@@ -375,7 +381,16 @@ internal static class CommitSafety
         }
         if(changed)await WriteNotes(c,map,tip,null);
     }
-    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    internal static async Task<string> PrepareNote(Context c,string? current,string target)
+    {
+        var map=await ReadNotes(c,current);
+        if(map.ContainsKey(target))throw new InitException("Integration already has a note before preparation.");
+        var blob=await Git.RunInputAsync(c.Root,NoteText,"hash-object","-w","--stdin");
+        if(blob.ExitCode!=0||!Oid(blob.Output.Trim()))throw new InitException("Cannot create note blob.");
+        map.Add(target,blob.Output.Trim());
+        return await BuildNotes(c,map,current,null);
+    }
+    private static async Task<string> BuildNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
     {
         string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>"100644 blob "+x.Value+"\t"+x.Key+"\n"));
         var tree=await Git.RunInputAsync(c.Root,input,"mktree");
@@ -383,7 +398,11 @@ internal static class CommitSafety
         var args=new List<string>{"commit-tree",tree.Output.Trim(),"-m","GitPublish private notes","--no-gpg-sign"};
         if(current is not null)args.AddRange(["-p",current]);
         if(incoming is not null)args.AddRange(["-p",incoming]);
-        string next=await Initialization.Read(c.Root,args.ToArray());
+        return await Initialization.Read(c.Root,args.ToArray());
+    }
+    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    {
+        string next=await BuildNotes(c,map,current,incoming);
         var update=await Git.RunAsync(c.Root,"update-ref",NotesRef,next,current??new string('0',next.Length));
         if(update.ExitCode!=0)throw new NotesRaceException();
     }
