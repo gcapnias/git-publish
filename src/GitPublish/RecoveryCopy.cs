@@ -43,6 +43,11 @@ internal static class RecoveryCopy
         {
             if(!d.Exists)throw new InitException("Backup parent directory must already exist.",6);
             EnsureRegular(d.FullName);
+            // Do not create a private recovery directory inside another checkout or bare repository.
+            string gitMarker=Path.Combine(d.FullName,".git");
+            if(File.Exists(gitMarker)||Directory.Exists(gitMarker)||
+                File.Exists(Path.Combine(d.FullName,"HEAD"))&&Directory.Exists(Path.Combine(d.FullName,"objects"))&&Directory.Exists(Path.Combine(d.FullName,"refs")))
+                throw new InitException("Recovery destination must not be within any Git repository.",6);
         }
         var custom=await Git.RunAsync(c.Root,"config","--get-regexp","^(core\\.worktree|extensions\\.worktreeconfig)$");
         if(custom.ExitCode!=1)throw new InitException("Recovery copy does not support custom worktree configuration.",6);

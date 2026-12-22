@@ -71,6 +71,11 @@ exit 0''')
     p=preview(corp,"release");result=ok(corp,"release","--approve",p["planId"])
     (corp/".git/m41-veto").touch()
     plan=ok(corp,"push","--dry-run")
+    # Never place private recovery files inside a different Git checkout or bare remote.
+    bad=public/"private recovery copy"
+    fail(corp,"push","--approve",plan["planId"],"--backup",str(bad))
+    assert not bad.exists() and not git(private,"for-each-ref",STATE)
+    ok(corp,"recover","--abandon")
     copy=root/"private recovery copy"
     fail(corp,"push","--approve",plan["planId"],"--backup",str(copy))
     assert stage(private)=="claimed", "user veto must preserve the claim without branch/notes push"
