@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.4";
+    internal const string Version = "0.1.0-alpha.5";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -26,7 +26,12 @@ internal static class Cli
                git publish notes fetch|merge [--repo <directory>]
         scanner Configure a trusted local Gitleaks executable.
                git publish scanner configure --executable <absolute-path>
-        Synchronization and publication are not implemented yet.
+        status  Inspect local synchronization checkpoint.
+        import  Preview/approve reviewed upstream integration.
+        release Preview/approve local canonical release preparation.
+               git publish import|release --dry-run | --approve <plan-id> [--message TEXT]
+        diff    Alias for release preview.
+        Remote publication and distributed recovery are reserved for M4.
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -43,6 +48,7 @@ internal static class Cli
             return 0;
         }
         if (args[0] is "verify" or "hooks" or "hook" or "notes" or "scanner") return await CommitSafety.RunAsync(args);
+        if(args[0] is "status" or "import" or "release" or "diff")return await Synchronization.RunAsync(args);
         if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {

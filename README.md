@@ -95,6 +95,12 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 
 - [M2.1 hardening report](docs/GITPUBLISH-M2.1-RESULTS.md)
 
+## M3 — Canonical snapshot and public import
+
+`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. **There is no automated remote publication until M4.**
+
+- [M3 implementation and acceptance report](docs/GITPUBLISH-M3-RESULTS.md)
+
 ## Documents
 
 - [M2 commit safety](docs/GITPUBLISH-M2-RESULTS.md)

@@ -196,7 +196,7 @@ internal static class Initialization
         return string.Equals(a.EndsWith(".git",StringComparison.OrdinalIgnoreCase)?a[..^4]:a,
             b.EndsWith(".git",StringComparison.OrdinalIgnoreCase)?b[..^4]:b,StringComparison.OrdinalIgnoreCase);
     }
-    private static async Task<string?> Probe(string root,string remote,string branch)
+    internal static async Task<string?> Probe(string root,string remote,string branch)
     {
         string refs=await Read(root,"ls-remote","--refs","--",remote);
         if(refs.Length==0) return null;
@@ -249,8 +249,15 @@ internal static class Initialization
     }
     internal static async Task ValidateIsolation(string candidate)
     {
-        string gitDir=Path.Combine(candidate,".git");
-        if(!Directory.Exists(gitDir)||File.Exists(Path.Combine(gitDir,"objects","info","alternates"))||
+        string gitDir=Path.Combine(candidate,".git"),objects=Path.Combine(gitDir,"objects");
+        if(!Directory.Exists(gitDir)||!Directory.Exists(objects)||
+            (File.GetAttributes(candidate)&FileAttributes.ReparsePoint)!=0||
+            (File.GetAttributes(gitDir)&FileAttributes.ReparsePoint)!=0||
+            (File.GetAttributes(objects)&FileAttributes.ReparsePoint)!=0||
+            File.Exists(Path.Combine(objects,"info","alternates"))||File.Exists(Path.Combine(objects,"info","http-alternates"))||
+            File.Exists(Path.Combine(gitDir,"info","grafts"))||
+            !SamePath(Path.GetFullPath(await Read(candidate,"rev-parse","--path-format=absolute","--git-common-dir")),Path.GetFullPath(gitDir))||
+            await Read(candidate,"rev-parse","--is-shallow-repository")!="false"||
             await Read(candidate,"remote")!="upstream")
             throw new InitException("Public object isolation failed.");
     }
@@ -280,6 +287,7 @@ internal static class Initialization
             await Require(stage,"clone","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
+            if(plan.PublicHead is null)await Require(paired,"symbolic-ref","HEAD","refs/heads/"+plan.Branch);
             await ValidateIsolation(paired);
             if(plan.PublicHead is not null && await Read(paired,"rev-parse","HEAD")!=plan.PublicHead)
                 throw new InitException("Paired public tip changed.");
@@ -303,6 +311,7 @@ internal static class Initialization
         string target=Path.Combine(gitDir,"gitpublish"), config=Path.Combine(gitDir,"config");
         if(!Directory.Exists(target)||(File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)
             throw new InitException("No managed initialization to roll back.");
+        if(File.Exists(Path.Combine(target,"sync.json"))||File.Exists(Path.Combine(target,"sync.pending.json")))throw new InitException("Synchronization exists; rollback requires review.");
         if (CommitSafety.HasManagedHooks(gitDir)) throw new InitException("Uninstall managed hooks before rollback.");
         State s=JsonSerializer.Deserialize<State>(File.ReadAllText(Path.Combine(target,"state.json")),JsonOptions)
             ?? throw new InitException("Invalid initialization state.");
@@ -327,7 +336,7 @@ internal static class Initialization
         }
         finally {locked.Dispose(); if(ownsLock && File.Exists(lockPath)) File.Delete(lockPath);}
     }
-    private static void DeleteOwned(string path)
+    internal static void DeleteOwned(string path)
     {
         if(!Directory.Exists(path)) return;
         // Git pack files are read-only on Windows. The directory is exclusively ours.
