@@ -1,6 +1,6 @@
 # M4.1 — Publication hardening
 
-Version: 0.1.0-alpha.7. Candidate pending CI.
+Version: 0.1.0-alpha.7. Bounded M4.1 acceptance passed on Windows and Linux; GitHub provider primitive probe passed. Production hosting and backup-free orphan recovery remain open.
 
 ## Local preparation recovery
 
@@ -49,3 +49,15 @@ Remaining: power-loss and dirty partial Git checkout repair, backup-free orphan 
 [Private provider probe 51118859924](https://github.com/gcapnias/git-publish/actions/runs/51118859924) succeeded against GitHub on candidate `f99ac8ab01caa165096a8cfa0c284dca1dc6f721`: atomic state/branch/notes update, stale explicit lease rejection without partial updates, subsequent fast-forward CAS, and complete synthetic-ref cleanup.
 
 Read-only ruleset API inspection of this private repository returned HTTP 403 with a plan-upgrade requirement. The repository remains private; no plan, visibility or ruleset change was made. This demonstrates provider primitive compatibility, but not enforcement of production server-side protections on this account.
+
+
+### Product CI evidence
+
+- Initial implementation `f99ac8ab01caa165096a8cfa0c284dca1dc6f721`: [run 51118859805](https://github.com/gcapnias/git-publish/actions/runs/51118859805). Both Ubuntu and Windows passed all preceding regression groups, including M4 durability with native hooks enabled. Local integrated-stage recovery passed on both OSes; the paired-stage fixture initially failed because a template-free clone has no hooks directory.
+- Fixture correction `76c4bbfcb5e9824c6ed25d2032cdfa3a1977dd03`: [run 51119309104](https://github.com/gcapnias/git-publish/actions/runs/51119309104). All three M4.1 recovery groups passed in Ubuntu job 157860354757 and Windows job 157860354819. No product implementation change was required for the fixture correction.
+- Final destination safeguard `3a4ff01dfee8e9081a8f96037527431de064a630`: [run 51119857373](https://github.com/gcapnias/git-publish/actions/runs/51119857373). Ubuntu M4.1 (157862287618), M4 durability (157862287664) and prior regressions (157862287750) passed. Windows M4.1 job 157862287198 passed all groups, including rejection of a recovery destination inside the public bare Git repository. The final Windows smoke/M4 durability reruns were still running when this report was recorded; the initial implementation run already passed those same suites on Windows, before the backup-only destination safeguard was added.
+
+
+### Acceptance disposition
+
+All new M4.1 recovery cases passed on Windows and Linux, including exact notes and paired-ref recovery, dirty and tampered journal refusal, native chained pre-push veto, separate recovery copy after original checkout removal, and refusal to create a private backup within the public repository. All GitHub provider primitives passed and test refs were removed. The practical recovery path uses a pre-created trusted copy; an orphaned claim without one is not automatically recoverable. This is a safe-use experimental milestone, not a production certification. M5 can proceed with coding-agent onboarding and a readiness checklist.
