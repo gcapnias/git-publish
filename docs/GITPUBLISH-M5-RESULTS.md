@@ -1,6 +1,6 @@
 # M5 — Agent onboarding and readiness
 
-Version: 0.1.0-alpha.8. Implementation candidate awaiting CI. M4.1's final product matrix (run 51119857373) was observed fully successful on Ubuntu and Windows before M5 implementation.
+Version: 0.1.0-alpha.8. M5 acceptance passed on Ubuntu and Windows in [GitHub Actions run 51123095831](https://github.com/gcapnias/git-publish/actions/runs/51123095831) for implementation commit `7597a2f45f23c92b1b2d54a668cc129a9f1d1856`. M4.1's final product matrix (run 51119857373) was observed fully successful on Ubuntu and Windows before M5 implementation.
 
 ## Delivered
 
@@ -17,6 +17,17 @@ The skill explains the CLI workflow, forbids unsafe direct upstream pushes and f
 `tests/product/test_agent.py` runs the actual installed tool. It checks read-only list/show/status, two user-level installs, idempotency, managed upgrade, newer version refusal, local modification/unmanaged/extra-file preservation, safe removal, repository and link refusal where the platform allows creating links. A complete disposable developer scenario reviews the policy, initializes, installs hooks, commits private and public changes separately, blocks mixed commits, verifies and pushes private branch/notes, approves two independent publication plans, imports a client's commit, publishes a second snapshot, confirms actual canonical objects/refs and absence of protected history in the public store.
 
 The local workspace has no .NET SDK; Python syntax and source/skill format checks are local, while real build, package installation and acceptance run in CI. Full prior product suite also reruns.
+
+### Observed CI results (2026-12-22)
+
+| Check | Ubuntu | Windows |
+|---|---|---|
+| Installed skill lifecycle and ownership safeguards | PASS | PASS |
+| Linked skill directory refusal | PASS | PASS |
+| Two releases, client import and public object isolation | PASS | PASS |
+| Previous product regression jobs | All 3 passed | Still running at report time |
+
+The private package artifact [GitPublish-0.1.0-alpha.8](https://github.com/gcapnias/git-publish/actions/runs/51123095831/artifacts/17573382966) was published by the successful Ubuntu M5 job. It expires on 2027-01-21. See the workflow run for the final status of the remaining regression jobs.
 
 ## Readiness disposition
 
