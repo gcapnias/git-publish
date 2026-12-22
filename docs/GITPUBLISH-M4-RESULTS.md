@@ -1,6 +1,6 @@
 # M4 — Durable remote publication
 
-Version: 0.1.0-alpha.6. Implementation candidate; acceptance pending actual Windows and Linux CI.
+Version: 0.1.0-alpha.6. Implementation candidate; Linux acceptance passed, Windows acceptance pending.
 
 ## Workflow
 
@@ -46,3 +46,19 @@ Prepared release receipts must identify the operation as a release (alpha.6 or l
 - assert the actual public repository contains canonical IDs and no private commits, blobs, notes or state ref.
 
 Local environment has no .NET SDK; Python syntax and native Git push/fetch primitives were checked here. The .NET build and acceptance suite must run in CI before declaring M4 passed.
+
+
+## CI evidence
+
+Implementation commit: `ea7142b2bcca088c923180e8229748cc9c74fbea`.
+[Product CI run 51111724660](https://github.com/gcapnias/git-publish/actions/runs/51111724660).
+
+Ubuntu job 157833546105 passed all build, packaging, prior regression tests and the five M4 acceptance groups:
+
+- atomic private rejection, upstream rejection and completion recovery;
+- repeated publication after client import;
+- actual publisher/process-tree termination and restart;
+- concurrent developers: exactly one publication, no loser objects;
+- concurrent client advance: no overwrite or claim theft.
+
+Windows job 157833545447 passed build, packaging, prior regressions, atomic fault recovery and repeated release. The termination harness failed because Windows taskkill /T returned exit 255, before the recovery assertion. The updated harness terminates the actual installed apphost, releases the rejecting receive hook, and checks restart. The dedicated M4 matrix runs independently of the earlier regressions.

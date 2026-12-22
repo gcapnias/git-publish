@@ -3,6 +3,7 @@ import concurrent.futures
 import json
 import os
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
@@ -104,8 +105,11 @@ def kill_restart(root):
     corp,private,public=fixture(root,"shared")
     result,secret,product=prepare(corp,public)
     p=ok(corp,"push","--dry-run")
-    blocker=hook(public,'touch m4-entered\nsleep 30\nexit 1')
-    proc=subprocess.Popen(["git","publish","push","--approve",p["planId"],"--json"],cwd=corp,
+    blocker=hook(public,'touch m4-entered\nfor i in $(seq 1 60); do [ ! -f m4-release ] || break; sleep 1; done\ntouch m4-finished\nexit 1')
+    # Start the actual installed apphost, not Git's Windows launcher process.
+    executable=shutil.which("git-publish")
+    assert executable is not None
+    proc=subprocess.Popen([executable,"push","--approve",p["planId"],"--json"],cwd=corp,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=os.name!="nt")
     try:
         until=time.monotonic()+180
@@ -113,19 +117,29 @@ def kill_restart(root):
             time.sleep(.1)
         assert (public/"m4-entered").exists(),"publication never entered blocked upstream receive"
         if os.name=="nt":
-            subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"],capture_output=True,timeout=20,check=True)
+            # Windows TerminateProcess on the actual .NET apphost. Its already-running
+            # receive-pack child may survive, so explicitly let the rejecting hook finish.
+            proc.kill()
+            proc.wait(timeout=30)
+            assert proc.returncode!=0
+            (public/"m4-release").touch()
+            until=time.monotonic()+70
+            while not (public/"m4-finished").exists() and time.monotonic()<until:
+                time.sleep(.1)
+            assert (public/"m4-finished").exists(),"rejecting hook did not finish"
         else:
             os.killpg(proc.pid,signal.SIGKILL)
         proc.wait(timeout=30)
     finally:
         if proc.poll() is None:proc.kill();proc.wait(timeout=30)
+        (public/"m4-release").touch()
         proc.stdout.close();proc.stderr.close()
     blocker.unlink()
     assert stage(private)=="private-pushed" and ok(corp,"recover")["stage"]=="private-pushed"
     # No public updates occurred; restart the exact same operation.
     ok(corp,"recover","--resume")
     assert_published(corp,private,public,result,secret,product)
-    print("M4 actual process-tree termination and restart: PASS",flush=True)
+    print("M4 actual publisher termination and restart: PASS",flush=True)
 
 def race(root):
     corp,private,public=fixture(root,"shared")
