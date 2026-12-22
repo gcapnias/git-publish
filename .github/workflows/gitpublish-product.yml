@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,10 +34,19 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.3 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.4 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           $version = git publish --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.3') { throw "Git subcommand did not resolve correctly" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.4') { throw "Git subcommand did not resolve correctly" }
           python tests/product/test_verify.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run M2.1 hardening and real scanner tests
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
+          $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
+          $scanner = python tests/product/install_gitleaks.py (Join-Path $env:RUNNER_TEMP 'gitpublish-scanner')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/product/test_hardening.py $scanner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

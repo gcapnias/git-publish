@@ -87,7 +87,13 @@ git publish notes fetch
 git publish notes merge
 ```
 
-Private-only commits receive a note in `refs/notes/gitpublish`; public-only commits remain unmarked. Mixed changes and cross-boundary renames are blocked by pre-commit. Verification independently checks all commits since initialization; note repair is explicit. No commits are published to upstream. Existing custom hooks and linked worktrees are refused, not overwritten. Use `git publish hooks uninstall` before initialization rollback. Divergent notes need manual review. Local hooks are bypassable; use disposable repositories only. See [M2 implementation and limits](docs/GITPUBLISH-M2-RESULTS.md).
+Private-only commits receive a note in `refs/notes/gitpublish`; public-only commits remain unmarked. Mixed changes and cross-boundary renames are blocked by pre-commit. Verification independently checks all commits since initialization; note repair is explicit. No commits are published to upstream. M2.1 supports linked worktrees and explicitly opted-in native hook chaining; custom hook paths are refused. Use `git publish hooks uninstall` before initialization rollback. Compatible additive divergent notes can be merged; deletions or changes require manual review. Local hooks are bypassable; use disposable repositories only. See [M2 implementation and limits](docs/GITPUBLISH-M2-RESULTS.md).
+
+## M2.1 hardening
+
+`git publish hooks install --chain` explicitly chains existing native Git hooks. Feature branches and linked worktrees descending from the initialized baseline are supported. Clean two-parent merges are independently verified, and concurrent additive private notes can be merged. Configure a trusted local scanner with `git publish scanner configure --executable <absolute-path>`.
+
+- [M2.1 hardening report](docs/GITPUBLISH-M2.1-RESULTS.md)
 
 ## Documents
 

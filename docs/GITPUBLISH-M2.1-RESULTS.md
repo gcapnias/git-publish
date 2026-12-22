@@ -1,0 +1,34 @@
+# M2.1 — Commit safety hardening
+
+Version: 0.1.0-alpha.4. Implementation submitted to cross-platform CI.
+
+## Worktrees and hooks
+
+- Initialized primary checkout and linked worktrees use Git's absolute per-worktree Git directory and shared common directory. Branches must descend from the M1 inspection starting point; pushes are limited to the currently checked-out branch and private notes. Detached HEAD only during rebase. Git's path-limited temporary commit index is retained.
+- Existing native hooks remain untouched unless explicitly opted in via `git publish hooks install --chain`. Existing hook files are moved to adjacent `.gitpublish-user` files, executed before managed hooks, and restored on uninstall. The stdin stream for pre-push/post-rewrite is replayed to both. Custom core.hooksPath is still refused. V1 managed wrappers can be upgraded without replacing unrelated hooks. A shared install lock protects cooperative installations.
+- Native tracking config entries added by `git push -u origin` are permitted after hook installation records approved config bytes; other config changes still block. M1 rollback refuses modified config rather than erasing new tracking settings.
+
+## History rewriting and merge verification
+
+Amend and rebase reclassify the resulting commit IDs; old notes may remain on unreachable commits. Missing marks can be repaired. A clean native two-parent merge receives a private note and is accepted only when its actual tree equals Git's conflict-free recomputed merge tree. Recomputation writes temporary objects into a disposable isolated directory with read-only access to the private objects, not to the corporate object store. Custom merge drivers, octopus merges, manually resolved merge commits and baseline rewrites are blocked. Pre-commit cannot reliably infer every amend/rewrite intent; post-operation verification is the mandatory gate, and a failed post-hook cannot undo a commit.
+
+## Notes concurrency
+
+Notes are created as a canonical note tree and commit, then installed with Git's expected-old ref compare-and-swap. Post-commit retries on a lost race; explicit repair batches missing notes in one ref update. Incoming notes are fetched only from private origin. Divergent histories may be merged only for compatible additive canonical notes; shared-base deletions, changes and inconsistent data are rejected. The merge commit has both notes parents and can fast-forward both histories. Push guards block non-fast-forward branch/notes updates and deletion/modification of previously advertised notes. Private branch and notes should be pushed atomically.
+
+## Secret scanning
+
+Install a trusted Gitleaks executable separately, then configure it:
+
+```powershell
+git publish scanner configure --executable C:\Tools\gitleaks.exe
+git publish verify --json
+```
+
+The executable path and SHA-256 are persisted in private Git metadata. Configuration runs clean and synthetic-positive probes. Only eligible blob text and eligible/public commit messages are sent to the local scanner via stdin; no protected paths, credentials, scanner output or findings are printed. Execution uses an empty temporary working directory, removes Gitleaks config environment overrides, ignores inline allow directives, redacts output and fails closed on nonzero/error/changed executable. Scanner configuration is optional for M2.1 experimentation, but once configured it is required. Publication readiness remains false. Gitleaks is not exhaustive; stdin does not preserve filename-dependent rules and cannot assure detection of copied/transformed confidential data. External scanner is a trusted executable; no OS sandbox is provided.
+
+## Acceptance and residual limitations
+
+`tests/product/test_hardening.py` runs native Git against disposable repositories: explicit existing-hook chain and restore, linked worktree, branch tracking, amend/rebase, clean merge, public push refusal, independent developer notes divergence / union / deletion refusal, and real scanner rejection and bypass detection. CI installs a pinned Gitleaks v8.30.1 x64 archive verified against the published SHA-256 digest. The earlier product acceptance suites still run.
+
+The private baseline is not yet a trusted release checkpoint. Pre/post hooks are convenience guards, not a remote security boundary. Arbitrary custom hook paths, malicious hooks, arbitrary config changes, crash-safe hook installation, simultaneous external/non-cooperative edits, shallow/grafted history, unrelated branches, conflict resolutions, public imports, canonical release creation and remote provider guarantees remain outside this increment. A full branch-wide publication verification and host-side protections belong to subsequent milestones.

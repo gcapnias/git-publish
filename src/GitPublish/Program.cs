@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.3";
+    internal const string Version = "0.1.0-alpha.4";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -19,11 +19,13 @@ internal static class Cli
                git publish init --upstream <url> --approve <plan-id> [--repo <directory>] [--json]
                git publish init --rollback [--repo <directory>] [--json]
         hooks   Install or uninstall managed commit/push hooks.
-               git publish hooks install|uninstall [--repo <directory>]
+               git publish hooks install [--chain] | uninstall [--repo <directory>]
         verify  Check new corporate commits; --repair marks missing private notes.
                git publish verify [--repair] [--repo <directory>] [--json]
         notes   Fetch private notes or fast-forward the local note ref.
                git publish notes fetch|merge [--repo <directory>]
+        scanner Configure a trusted local Gitleaks executable.
+               git publish scanner configure --executable <absolute-path>
         Synchronization and publication are not implemented yet.
         """;
 
@@ -40,7 +42,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
-        if (args[0] is "verify" or "hooks" or "hook" or "notes") return await CommitSafety.RunAsync(args);
+        if (args[0] is "verify" or "hooks" or "hook" or "notes" or "scanner") return await CommitSafety.RunAsync(args);
         if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
@@ -133,9 +135,11 @@ internal static class Git
 {
     internal sealed record Result(int ExitCode, string Output);
 
-    public static Task<Result> RunAsync(string directory, params string[] arguments) => Execute(directory, false, arguments);
-    public static Task<Result> RunIndexAsync(string directory, params string[] arguments) => Execute(directory, true, arguments);
-    private static async Task<Result> Execute(string directory, bool hookIndex, string[] arguments)
+    public static Task<Result> RunAsync(string directory, params string[] arguments) => Execute(directory, false, arguments, null, null, null);
+    public static Task<Result> RunIndexAsync(string directory, params string[] arguments) => Execute(directory, true, arguments, null, null, null);
+    public static Task<Result> RunInputAsync(string directory, string input, params string[] arguments) => Execute(directory, false, arguments, input, null, null);
+    public static Task<Result> RunIsolatedAsync(string directory, string objects, string alternate, params string[] arguments) => Execute(directory, false, arguments, null, objects, alternate);
+    private static async Task<Result> Execute(string directory, bool hookIndex, string[] arguments, string? input, string? objects, string? alternate)
     {
         var info = new ProcessStartInfo
         {
@@ -143,6 +147,8 @@ internal static class Git
             WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
+            RedirectStandardInput = input is not null,
+            StandardInputEncoding = input is not null ? new UTF8Encoding(false) : null,
             RedirectStandardError = true,
             CreateNoWindow = true,
             StandardOutputEncoding = new UTF8Encoding(false, true),
@@ -153,6 +159,11 @@ internal static class Git
             info.Environment.Remove(key);
         if (hookIndex && Environment.GetEnvironmentVariable("GIT_INDEX_FILE") is string index)
             info.Environment["GIT_INDEX_FILE"] = index;
+        if(objects is not null)
+        {
+            info.Environment["GIT_OBJECT_DIRECTORY"]=objects;
+            info.Environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"]=alternate!;
+        }
         info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
@@ -177,6 +188,11 @@ internal static class Git
         Task<string> stderr = process.StandardError.ReadToEndAsync();
         try
         {
+            if(input is not null)
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(),timeout.Token);
+                process.StandardInput.Close();
+            }
             await process.WaitForExitAsync(timeout.Token);
             await stderr; // Drain, but do not echo raw Git messages that may contain credentials.
             return new(process.ExitCode, await stdout);
