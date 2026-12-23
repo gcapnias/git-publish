@@ -34,11 +34,26 @@ The corrected Ubuntu run produced canonical releases
 `b52008ec076b68a3449ccfce6dd867936a2159f1` is an ancestor of the second.
 The corrected Windows run produced canonical releases `8709fcb0985a27575d144a9faa93bd1c29a97d8b` and `6ced4fe5baa64d1af5653081eb546f2526f0d8be`; client commit `6bf38e780336ff25b65b6434e74a52dae8ff3c1d` is an ancestor of the second. Both jobs explicitly reported existing-peer convergence PASS. These are disposable test objects, not production release identifiers.
 
+## Hosted GitHub pilot — PASS
+
+2026-12-23, [run 51364225386, attempt 2](https://github.com/gcapnias/git-publish/actions/runs/51364225386), job 158698678654. The dedicated fine-grained credential was provided as an Actions secret; both test repositories were private and empty before seeding. The actual installed preview exercised GitHub HTTPS transport. All four scenarios passed, including existing-peer convergence without recloning. The workflow explicitly reported hosted acceptance PASS.
+
+| Observed remote | Ref | Final commit |
+|---|---|---|
+| pilot-origin | refs/heads/main | `38b30e410a5ec6748ece3484f03fb3451362962d` |
+| pilot-origin | refs/heads/gitpublish-state | `f95d6081592c45c9beb10b6926039e280fb9b1f3` |
+| pilot-origin | refs/notes/gitpublish | `52357d3df8f2cd76fef9d66bf031890d2da96513` |
+| pilot-upstream | refs/heads/main | `cb181d3d267f81b7c408b48e0a802d1e5e3e39cd` |
+
+Canonical release 1: `79df99857624f36eeb57deb3755e6427e39fa8a1`.
+Canonical release 2: `cb181d3d267f81b7c408b48e0a802d1e5e3e39cd`.
+Client commit: `3a49070b3ed08837c229265dce3203b8f74519ce`.
+The program verified that canonical and client ancestry survived; a fresh downstream clone contained no selected private objects or protected paths. Separate read-only GitHub API queries confirmed the remote ref sets and the upstream tree containing only client.txt, product.txt and src/alice.txt, src/bob.txt, src/next.txt.
+
+Both pilot repositories remain private and contain only synthetic test data. This establishes hosted compatibility for the tested single-credential scenario, not least-privilege separation or a full server object-storage audit. Retain the repositories as evidence; remove the source Actions secret and revoke its temporary PAT when finished.
+
 ## Open gates
 
-- Actual GitHub pair: blocked pending two dedicated empty private test
-  repositories and authenticated Git transport. Connected GitHub API access
-  is not a Git credential helper; both proposed repos were inaccessible (404).
 - Azure DevOps Services pair: pending dedicated test repositories and operator
   authentication. Local runner supplied; no actual Azure transport tested.
 - Interactive Codex CLI and Claude Code: pending independent interactive tests;
@@ -56,6 +71,6 @@ The corrected Windows run produced canonical releases `8709fcb0985a27575d144a9fa
 ## Disposition
 
 M6 is a pilot milestone, not a production release. The reproducible synthetic
-workflow passed on Ubuntu and Windows; hosted and interactive acceptance are not complete.
-No production/client data was used, no new GitHub repositories were seeded,
+workflow passed on Ubuntu and Windows and the actual hosted GitHub pair; Azure DevOps and interactive acceptance are not complete.
+No production/client data was used, only the two dedicated private GitHub pilot repositories were seeded,
 and no public package was released.
