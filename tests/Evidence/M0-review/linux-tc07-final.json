@@ -1,0 +1,14 @@
+{
+  "git": "git version 2.56.1",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "started_utc": "2026-12-23T19:20:27.940953+00:00",
+  "cases": [
+    {
+      "case": "TC07",
+      "status": "PASS",
+      "note": "Bidirectional rename/delete, native case-only rename and path transitions passed; rename/edit safely stops (no semantic rename merge)."
+    }
+  ],
+  "finished_utc": "2026-12-23T19:20:32.796229+00:00"
+}

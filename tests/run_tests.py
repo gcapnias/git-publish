@@ -37,6 +37,7 @@ def main():
             result={"case":case,"status":"FAIL","note":str(exc)}
             (case_root/"failure.txt").write_text(traceback.format_exc(),encoding="utf-8")
         report["cases"].append(result)
+        (root/"test-results.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
         print(f'{case}: {result["status"]} — {result["note"]}',flush=True)
     report["finished_utc"]=datetime.now(timezone.utc).isoformat()
     (root/"test-results.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")

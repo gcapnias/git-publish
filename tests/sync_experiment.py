@@ -2,7 +2,6 @@
 from __future__ import annotations
 from pathlib import Path
 import tempfile
-import os
 import stat
 from lab import FILTER, check
 
@@ -165,13 +164,20 @@ def validate_destinations(repo,before,after):
             check(path not in before,"Missing tracked destination: "+path)
             continue
         check(stat.S_ISREG(info.st_mode),"Unexpected destination path: "+path)
-        # On Windows a case-only rename can address the same tracked entry.
-        # Do not accept an unrelated existing file or alias on Linux.
-        alias=next((old for old in removed if os.name=="nt" and
-                    os.path.normcase(old)==os.path.normcase(path)),None)
+        # A case-insensitive filesystem may resolve the new spelling to a
+        # tracked leaf scheduled for deletion. Accept only the actual old
+        # directory entry, never a separate ignored file or a symlink.
         if path not in before:
-            check(alias is not None and target.samefile(repo/alias),
-                  "Unexpected destination path: "+path)
+            aliases=[old for old in removed if old.casefold()==path.casefold()
+                     and Path(old).parent.as_posix()==Path(path).parent.as_posix()]
+            case_alias=False
+            if len(aliases)==1:
+                old=repo/aliases[0]
+                entries={entry.name for entry in target.parent.iterdir()}
+                case_alias=(old.name in entries and target.name not in entries
+                            and not old.is_symlink() and not old.is_junction()
+                            and old.is_file() and target.samefile(old))
+            check(case_alias,"Unexpected destination path: "+path)
         if path in after:
             check(info.st_nlink==1,"Unexpected hardlinked destination: "+path)
 
