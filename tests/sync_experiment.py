@@ -2,6 +2,8 @@
 from __future__ import annotations
 from pathlib import Path
 import tempfile
+import os
+import stat
 from lab import FILTER, check
 
 PREFIXES=(".beads/",".claude/","archive/","docs/adr/","docs/agents/")
@@ -109,13 +111,7 @@ def plan(lab, resolutions=None):
               "File/directory collision")
     validate_eligible(merged)
     for repo,before in ((lab.private,ours),(lab.public,theirs)):
-        for path in merged.keys()-before.keys():
-            target=repo/path
-            check(not target.exists() and not target.is_symlink(),"Unexpected destination path: "+path)
-            for parent in target.parents:
-                if parent==repo: break
-                check(not parent.is_symlink() and (not parent.exists() or parent.is_dir()),
-                      "Unexpected destination parent: "+path)
+        validate_destinations(repo,before,merged)
     if merged!=ours: check(lab.clean(lab.private),"Private import requires clean tracked/untracked state")
     if merged!=theirs: check(lab.clean(lab.public),"Public destination must be clean")
     check(lab.head(lab.private)==p and lab.head(lab.public)==o,"Heads changed during planning")
@@ -131,8 +127,57 @@ def reconcile(lab, resolutions=None):
     check(projected(lab.tree(lab.private))==public_tree(lab.tree(lab.public)),"Reconciliation invariant failed")
     return lab.save_checkpoint()
 
+def validate_destinations(repo,before,after):
+    """Check all changed paths without following symlinks or junctions.
+
+    A tracked regular parent may be deleted by this same plan before a
+    nested file is created. This is a cooperative fixture preflight, not
+    protection against concurrent filesystem replacement.
+    """
+    repo=Path(repo)
+    removed=before.keys()-after.keys()
+    check(not repo.is_symlink() and not repo.is_junction(),"Unsafe checkout root")
+    changes=sorted(p for p in before.keys()|after.keys() if before.get(p)!=after.get(p))
+    for path in changes:
+        parts=path.split("/")
+        check(all(part and part not in (".","..") and part.casefold()!=".git"
+                  and "\\" not in part and ":" not in part for part in parts),
+              "Unsupported destination path: "+path)
+        # Inspect ancestors top-down; never probe through an unsafe parent.
+        parent_deleted=False
+        for i in range(1,len(parts)):
+            rel="/".join(parts[:i]); parent=repo/rel
+            check(not parent.is_symlink() and not parent.is_junction(),
+                  "Unexpected destination parent: "+path)
+            try: mode=parent.lstat().st_mode
+            except FileNotFoundError: break
+            if stat.S_ISDIR(mode): continue
+            check(stat.S_ISREG(mode) and rel in removed and path in after and path not in before,
+                  "Unexpected destination parent: "+path)
+            parent_deleted=True
+            break
+        if parent_deleted: continue
+        target=repo/path
+        check(not target.is_symlink() and not target.is_junction(),
+              "Unexpected destination path: "+path)
+        try: info=target.lstat()
+        except FileNotFoundError:
+            check(path not in before,"Missing tracked destination: "+path)
+            continue
+        check(stat.S_ISREG(info.st_mode),"Unexpected destination path: "+path)
+        # On Windows a case-only rename can address the same tracked entry.
+        # Do not accept an unrelated existing file or alias on Linux.
+        alias=next((old for old in removed if os.name=="nt" and
+                    os.path.normcase(old)==os.path.normcase(path)),None)
+        if path not in before:
+            check(alias is not None and target.samefile(repo/alias),
+                  "Unexpected destination path: "+path)
+        if path in after:
+            check(info.st_nlink==1,"Unexpected hardlinked destination: "+path)
+
 def apply(lab,repo,before,after,message):
     if before==after: return
+    validate_destinations(repo,before,after)
     changes=sorted(p for p in before.keys()|after.keys() if before.get(p)!=after.get(p))
     # Remove old names first to make case-only renames possible. Windows still needs validation.
     for p in sorted((p for p in changes if p not in after), key=lambda x:(-x.count("/"),x)):
@@ -142,4 +187,5 @@ def apply(lab,repo,before,after,message):
     for p in (p for p in changes if p in after):
         lab.write(repo,p,after[p])
         lab.git(repo,"--literal-pathspecs","add","-A","--",p)
-    lab.git(repo,"commit","-m",message)
+    lab.git(repo,"commit","--cleanup=verbatim","-m",message)
+

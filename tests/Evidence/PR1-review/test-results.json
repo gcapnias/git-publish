@@ -1,0 +1,159 @@
+{
+  "git": "git version 2.56.1",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "started_utc": "2026-12-23T18:54:18.717973+00:00",
+  "cases": [
+    {
+      "case": "TC01",
+      "status": "PASS",
+      "note": "Shared and unrelated ancestry; remote isolation; default private push."
+    },
+    {
+      "case": "TC02",
+      "status": "PASS",
+      "note": "Committed projection; staged/untracked/unstaged content excluded; public parent retained."
+    },
+    {
+      "case": "TC03",
+      "status": "PASS",
+      "note": "Private-only commit advances checkpoint without public commit; repeat is no-op."
+    },
+    {
+      "case": "TC04",
+      "status": "PASS",
+      "note": "Client add/edit/delete imported; no echo commit; repeat is no-op."
+    },
+    {
+      "case": "TC05",
+      "status": "PASS",
+      "note": "Different-file edits and non-overlapping same-file edits converge using native git merge-file."
+    },
+    {
+      "case": "TC06",
+      "status": "PASS",
+      "note": "Same-line and delete/edit conflicts stop without writes; explicit resolution converges."
+    },
+    {
+      "case": "TC07",
+      "status": "PASS",
+      "note": "Bidirectional rename/delete, Linux case-only rename and path transitions passed; rename/edit safely stops (no semantic rename merge)."
+    },
+    {
+      "case": "TC08",
+      "status": "PASS",
+      "note": "Slash branch and similar slug remain distinct; branch switch restores pair; wrong pair refused."
+    },
+    {
+      "case": "TC09",
+      "status": "PASS",
+      "note": "Native merges in both histories retained; unresolved native merge blocks sync; reviewed resolution converges."
+    },
+    {
+      "case": "TC10",
+      "status": "PASS",
+      "note": "Private worktrees paired with separate public clones or public worktrees; three interleaved branches isolated (sequential sync)."
+    },
+    {
+      "case": "TC11",
+      "status": "PASS",
+      "note": "Six interrupted boundaries resume without duplicate commits; partial write and remote advance fail closed, then explicit reviewed recovery converges."
+    },
+    {
+      "case": "TC12",
+      "status": "PASS",
+      "note": "Known synthetic marker, filter changes, binary/LFS/special Git modes, ignored overwrite and wrong remote rejected; actual hook blocks ordinary pushes but --no-verify negative control proves hooks are not a security boundary."
+    },
+    {
+      "case": "TC13",
+      "status": "PASS",
+      "note": "Independent clones, stale claims, interruption-held claim, native merge of Bob's local change, client contribution and actual simultaneous claim race; one Git CAS winner."
+    },
+    {
+      "case": "TC14",
+      "status": "PASS",
+      "note": "Canonical public objects share exact hashes both ways; native merge-base tracks integration; normal public-only commit on private ancestry cannot be published unchanged."
+    },
+    {
+      "case": "TC15",
+      "status": "PASS",
+      "note": "Actual hooks classify private-only changes, leave public-only deltas unmarked, reject mixed commits/renames; notes preserve SHA, explicit fetch shares metadata and disjoint concurrent notes merge."
+    },
+    {
+      "case": "TC16",
+      "status": "PASS",
+      "note": "Mandatory pre-push gate blocks missing/incorrect notes, mixed commits, unsupported merges, unreconciled public deltas and historically excluded files; only unambiguous missing private notes repaired."
+    },
+    {
+      "case": "TC17",
+      "status": "PASS",
+      "note": "Native partial staging preserved; dirty routing refused and stash restored; post-commit failure does not roll back; pre-push ref selection remains stale if hook changes HEAD."
+    },
+    {
+      "case": "TC18",
+      "status": "PASS",
+      "note": "Private amend and rebase carry notes with rewrite config; cherry-pick without hook requires repair; mixed amend blocked by verifier; published canonical rewrite rejected by native non-FF push."
+    },
+    {
+      "case": "TC19",
+      "status": "PASS",
+      "note": "Delayed canonical push preserves both hashes but exposes both commits at release; one canonical snapshot at release exposes only one new commit while sharing its exact hash."
+    },
+    {
+      "case": "TC20",
+      "status": "PASS",
+      "note": "Existing canonical release objects journaled under shared claim; atomic private branch+notes push and atomic rejection, four interrupted boundaries and idempotent recovery; client race stops safely."
+    },
+    {
+      "case": "TC21",
+      "status": "PASS",
+      "note": "Existing origin preserved; upstream public pair and disabled corporate push; unrelated requires approval, mismatched trees refuse; empty upstream preview then explicitly approved clean first snapshot."
+    },
+    {
+      "case": "TC22",
+      "status": "PASS",
+      "note": "Eight injected boundaries across canonical creation, fetch, merge, note and publication preserve exact release hash; partial worktree write stops for review."
+    },
+    {
+      "case": "TC23",
+      "status": "PASS",
+      "note": "Configured native git push --atomic sends current branch and private notes only to origin; ordinary configured fetch imports notes; feature branch does not update main or upstream."
+    },
+    {
+      "case": "TC24",
+      "status": "PASS",
+      "note": "Independent Alice/Bob clones, native private feature merge, incoming client commit, stale shared claim rejection and combined canonical release preserve all product contributions."
+    },
+    {
+      "case": "TC25",
+      "status": "PASS",
+      "note": "Issue #2: ignored files introduced after Gate C/F preparation preserved; no partial apply."
+    },
+    {
+      "case": "TC26",
+      "status": "PASS",
+      "note": "Issue #3: ignored dangling destination and symlinked parent both refuse before writing."
+    },
+    {
+      "case": "TC27",
+      "status": "PASS",
+      "note": "Issue #4: identical-SHA alternate pairing refused; original pair resumes."
+    },
+    {
+      "case": "TC28",
+      "status": "PASS",
+      "note": "Issue #5: two independent release journals and publication receipts in one directory."
+    },
+    {
+      "case": "TC29",
+      "status": "PASS",
+      "note": "Issue #6: full multiline message validated; wrong body refused; exact canonical SHA preserved."
+    },
+    {
+      "case": "TC30",
+      "status": "PASS",
+      "note": "Issue #7: tracked file-to-directory transitions work in both directions."
+    }
+  ],
+  "finished_utc": "2026-12-23T18:56:42.769802+00:00"
+}

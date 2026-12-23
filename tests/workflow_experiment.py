@@ -4,7 +4,7 @@ Disposable local fixtures only. No crash-safe commit creation or production hook
 from __future__ import annotations
 import json
 from lab import check
-from sync_experiment import projected, public_tree, apply
+from sync_experiment import projected, public_tree, apply, validate_destinations
 from ancestry_experiment import NOTES, fetch_public, merge_public, verify_range, public_graph
 from recovery_experiment import save_atomic, remote_tip, ensure_push, interrupt
 
@@ -21,8 +21,7 @@ def route_committed(lab, baseline, message):
     before=public_tree(lab.tree(lab.public))
     intended=projected(lab.tree(lab.private))
     # Refuse even ignored/untracked collisions before applying eligible content.
-    for path in intended.keys()-before.keys():
-        check(not (lab.public/path).exists(),"Unexpected destination path")
+    validate_destinations(lab.public,before,intended)
     apply(lab,lab.public,before,intended,message)
     tip=lab.head(lab.public)
     check(public_tree(lab.tree(lab.public))==intended,"Snapshot differs")
@@ -76,6 +75,9 @@ def resume_publication(lab,state,operation,owner,journal,fail_at=None):
     d=json.loads(journal.read_text(encoding="utf-8"))
     check((operation,owner)==(d["operation"],d["owner"]),"Journal owner mismatch")
     check((str(lab.private),str(lab.public))==(d["private_path"],d["public_path"]),"Journal workspace mismatch")
+    check((lab.private_branch,lab.public_branch)==
+          (d["baseline"]["private_branch"],d["baseline"]["public_branch"]),
+          "Journal branch pairing mismatch")
     p,o,n=d["private"],d["public"],d["notes"]
     cp={"private":p,"public":o,"private_branch":lab.private_branch,"public_branch":lab.public_branch}
     validate(lab,d["baseline"]["private"],p,o,n)
@@ -110,3 +112,4 @@ def resume_publication(lab,state,operation,owner,journal,fail_at=None):
     interrupt(fail_at,"after-claim-release")
     d["completed"]=True; save_atomic(journal,d)
     return d
+

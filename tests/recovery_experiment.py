@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 from lab import check
-from sync_experiment import plan, apply, projected, public_tree, validate_eligible, excluded
+from sync_experiment import plan, apply, projected, public_tree, validate_eligible, excluded, validate_destinations
 
 PRIVATE_MESSAGE="Synchronize reviewed public changes"
 PUBLIC_MESSAGE="Synchronize product changes"
@@ -79,7 +79,9 @@ def ensure_commit(lab, repo, start, before, expected_digest, merged, message, re
         # Receipt may be missing only if the expected single operation commit succeeded.
         check(lab.text(repo,"rev-list","--parents","-n","1",actual).split()==[actual,start],
               "Unrecorded head is not the expected single child")
-        check(lab.text(repo,"log","-1","--format=%s",actual)==message,"Unexpected unrecorded commit message")
+        raw=lab.git(repo,"cat-file","commit",actual).stdout.split(b"\n\n",1)[1]
+        check(raw.rstrip(b"\n")==message.encode("utf-8").rstrip(b"\n"),
+              "Unexpected unrecorded commit message")
     check(tree_digest(lab.tree(repo,actual))==expected_digest,"Unexpected committed tree; refuse recovery")
     return actual
 
@@ -117,6 +119,12 @@ def resume(lab,journal,fail_at=None):
     final_state={"private":data["private_result"],"public":data["public_result"],
                  "private_branch":lab.private_branch,"public_branch":lab.public_branch}
     check(lab.checkpoint() in (data["checkpoint"],final_state),"Checkpoint advanced independently")
+    # Preflight BOTH sides before either can write, including ignored entries
+    # created since preparation. apply() rechecks immediately before writing.
+    for repo,start,before in [(lab.private,data["start_private"],decode(data["ours"])),
+                              (lab.public,data["start_public"],decode(data["theirs"]))]:
+        if lab.head(repo)==start:
+            validate_destinations(repo,before,merged)
     p=ensure_commit(lab,lab.private,data["start_private"],decode(data["ours"]),data["private_expected_digest"],merged,
                     PRIVATE_MESSAGE,data["private_result"])
     interrupt(fail_at,"after-private-commit")
@@ -135,3 +143,4 @@ def resume(lab,journal,fail_at=None):
     interrupt(fail_at,"after-checkpoint")
     data["completed"]=True; save_atomic(journal,data)
     return data
+

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from lab import check
-from sync_experiment import projected, public_tree
+from sync_experiment import projected, public_tree, validate_destinations
 from ancestry_experiment import NOTES, mark_private, note_map, public_graph, verify_range, fetch_public, merge_public, parents
 from recovery_experiment import save_atomic, ensure_commit, tree_digest, encode, decode, interrupt
 from workflow_experiment import prepare_publication, resume_publication, ref
@@ -88,8 +88,7 @@ def prepare_release(lab,state,op,owner,journal,message):
     check(ref(lab,lab.public,"upstream","refs/heads/"+lab.public_branch)==o,"Upstream advanced before release")
     before=public_tree(lab.tree(lab.public,o))
     intended=projected(lab.tree(lab.private,p))
-    for path in intended.keys()-before.keys():
-        check(not (lab.public/path).exists(),"Unexpected destination path")
+    validate_destinations(lab.public,before,intended)
     data={"operation":op,"owner":owner,"claim":lab.head(state.path),"baseline":cp,
           "private_start":p,"public_start":o,"public_before":encode(before),
           "intended":encode(intended),"message":message,"public_result":None,
@@ -100,7 +99,10 @@ def prepare_release(lab,state,op,owner,journal,message):
 def resume_release(lab,state,op,owner,journal,fail_at=None):
     data=json.loads(journal.read_text(encoding="utf-8"))
     check((data["operation"],data["owner"])==(op,owner),"Wrong release identity")
-    publication=journal.with_name("publication.json")
+    check((lab.private_branch,lab.public_branch)==
+          (data["baseline"]["private_branch"],data["baseline"]["public_branch"]),
+          "Journal branch pairing mismatch")
+    publication=journal.with_name(journal.name+".publication.json")
     if publication.exists():
         # Gate E handles the already prepared publication, including lost completion receipt.
         out=resume_publication(lab,state,op,owner,publication,fail_at)
@@ -139,3 +141,4 @@ def resume_release(lab,state,op,owner,journal,fail_at=None):
     interrupt(fail_at,"after-publication-prepare")
     out=resume_publication(lab,state,op,owner,publication,fail_at)
     data["completed"]=out["completed"]; save_atomic(journal,data); return data
+
