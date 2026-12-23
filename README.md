@@ -162,3 +162,7 @@ git publish skill status --json
 Explicitly run `skill upgrade --agent codex` / `claude` after updating the tool. Modified or independently authored skills are preserved. See the [complete user and installation guide](docs/GITPUBLISH-USER-GUIDE.md), [M5 implementation and validation](docs/GITPUBLISH-M5-RESULTS.md), and [readiness checklist](docs/GITPUBLISH-USER-GUIDE.md#7-production-deployment-gate-not-yet-certified).
 
 The preview package is distributed as a private GitHub Actions artifact and can be built from trusted source. No public NuGet release is implied.
+
+## M6 pilot
+
+See the [real-world pilot and production validation guide](docs/GITPUBLISH-M6-PILOT.md) for the synthetic multi-developer harness, hosted test setup and interactive agent acceptance rubric.
