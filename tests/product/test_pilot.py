@@ -63,7 +63,7 @@ def create(root,name):
 
 def clone(root,name,url):
     repo=root/name
-    g(root,"clone","--template=","--no-local","--no-tags","--branch","main","--",url,str(repo))
+    g(root,"clone","--template=","--config","core.autocrlf=false","--no-local","--no-tags","--branch","main","--",url,str(repo))
     configure(repo,name)
     return repo
 
