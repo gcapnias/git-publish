@@ -1,0 +1,79 @@
+name: GitPublish M6 hosted GitHub pilot
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/gitpublish-hosted-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gitpublish-m6-hosted-pilot
+  cancel-in-progress: false
+jobs:
+  github-pilot:
+    if: github.repository == 'gcapnias/git-publish' && github.event.repository.private == true && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require dedicated temporary pilot credential
+        env:
+          GH_TOKEN: ${{ secrets.GITPUBLISH_PILOT_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Set the GITPUBLISH_PILOT_TOKEN Actions secret before running this pilot."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pack and install trusted preview from this checkout
+        run: |
+          dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
+          dotnet tool install --tool-path "$RUNNER_TEMP/gitpublish-tools" --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish
+          echo "$RUNNER_TEMP/gitpublish-tools" >> "$GITHUB_PATH"
+      - name: Review dedicated remote identity, visibility and access; run hosted pilot
+        env:
+          GH_TOKEN: ${{ secrets.GITPUBLISH_PILOT_TOKEN }}
+          GH_PROMPT_DISABLED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for role in origin upstream; do
+            repo="gcapnias/git-publish-pilot-$role"
+            # Inspect only metadata; never print the credential or raw auth headers.
+            if [ "$(gh api "repos/$repo" --jq '.private and (.size == 0) and .permissions.push')" != true ]; then
+              echo "::error::Pilot repository must be private, empty and writable: $repo"
+              exit 1
+            fi
+            if [ "$(gh api "repos/$repo" --jq .full_name)" != "$repo" ]; then
+              echo "::error::Unexpected repository identity."
+              exit 1
+            fi
+          done
+          # The CLI resolves credentials from GH_TOKEN. GitPublish strips GIT_*
+          # environment overrides but preserves GH_TOKEN for its credential helper.
+          gh auth setup-git --hostname github.com
+          python tests/product/test_pilot.py \
+            --provider github \
+            --origin https://github.com/gcapnias/git-publish-pilot-origin.git \
+            --upstream https://github.com/gcapnias/git-publish-pilot-upstream.git \
+            --workspace "$RUNNER_TEMP/gitpublish-hosted-pilot" \
+            --confirm SEED-EMPTY-SYNTHETIC-PILOT | tee "$RUNNER_TEMP/gitpublish-pilot-result.log"
+          # A fresh-clone workaround is not acceptance of existing-peer convergence.
+          python - "$RUNNER_TEMP/gitpublish-pilot-result.log" <<'PY'
+          import json, sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          result = json.loads(lines[-1])
+          if result.get("syntheticPilot") != "pass" or result.get("existingPeerConvergence") != "pass":
+              raise SystemExit("Hosted pilot did not meet all acceptance gates.")
+          print("M6 hosted GitHub acceptance: PASS")
+          PY
+      # No artifact upload: the runner workspace is disposable and contains synthetic private history.

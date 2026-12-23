@@ -148,3 +148,19 @@ must be recorded with provider, date, exact tool version and observed verdict.
 No hosted or interactive result is asserted until it has actually run.
 
 [Recorded M6 results and open deployment gates](GITPUBLISH-M6-RESULTS.md).
+
+### Hosted GitHub Actions option
+
+The dedicated workflow [gitpublish-hosted-pilot.yml](../.github/workflows/gitpublish-hosted-pilot.yml)
+runs only from `develop` in the private `gcapnias/git-publish` source repository
+and uses the exact two named private test destinations. Configure a temporary
+fine-grained personal access token restricted to those two pilot repositories,
+with Contents read/write and Metadata read, in the source repository's Actions
+secret `GITPUBLISH_PILOT_TOKEN`. Do not include the source repository in the
+token scope. Do not send the token in chat, place it in a URL, or commit it.
+Use the shortest practical expiry. Review the workflow before setting the secret.
+The workflow checks visibility, identity and writability, and the runner
+rejects nonempty Git ref sets before writes. An interrupted or partly seeded
+pair requires review, not an automatic retry. Remove the Actions secret
+and revoke the PAT after the pilot. The workflow retains only console evidence;
+it does not upload the synthetic private checkout as an artifact.
