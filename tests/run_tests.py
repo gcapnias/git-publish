@@ -1,4 +1,4 @@
-"""Run Gate A against fresh local bare repositories; preserve JSON evidence."""
+"""Run Gates A–F against fresh local bare repositories; preserve JSON evidence."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -8,7 +8,14 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from cases import CASES
+from cases import CASES as CASES_A
+from cases_gate_b import CASES_B
+from cases_gate_c import CASES_C
+from cases_gate_d import CASES_D
+from cases_gate_e import CASES_E
+from cases_gate_f import CASES_F
+from cases_review import CASES_REVIEW
+CASES={**CASES_A,**CASES_B,**CASES_C,**CASES_D,**CASES_E,**CASES_F,**CASES_REVIEW}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -38,3 +45,4 @@ def main():
 
 if __name__=="__main__":
     sys.exit(main())
+

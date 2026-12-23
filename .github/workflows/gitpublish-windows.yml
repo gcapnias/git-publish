@@ -1,0 +1,33 @@
+name: GitPublish Windows feasibility
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/gitpublish-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run all disposable Git experiments
+        shell: pwsh
+        run: |
+          git --version
+          python --version
+          & ./tests/Run-AllTests.ps1 --results "$env:RUNNER_TEMP/gitpublish-results"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitpublish-windows-results
+          path: |
+            ${{ runner.temp }}/gitpublish-results/**/test-results.json
+            ${{ runner.temp }}/gitpublish-results/**/failure.txt
+          if-no-files-found: warn

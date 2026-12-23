@@ -1,0 +1,32 @@
+name: GitPublish feasibility review regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/**'
+      - '.github/workflows/gitpublish-feasibility-review.yml'
+permissions:
+  contents: read
+jobs:
+  feasibility-regression:
+    if: github.event.pull_request.head.ref == 'review/feasibility' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run all 30 disposable feasibility cases
+        run: python tests/run_tests.py --results "$RUNNER_TEMP/gitpublish-feasibility-review"
+      - name: Upload reports only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitpublish-feasibility-review-results
+          path: |
+            ${{ runner.temp }}/gitpublish-feasibility-review/**/test-results.json
+            ${{ runner.temp }}/gitpublish-feasibility-review/**/failure.txt
+          if-no-files-found: warn

@@ -1,6 +1,9 @@
 """Disposable Git fixture and command recorder. No network or external dependencies."""
 from __future__ import annotations
 import json
+import copy
+import hashlib
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -38,6 +41,7 @@ class Lab:
         self.public = self.root / "alice/local-main"
         self.client = self.root / "client"
         self.state = self.root / "checkpoint.json"
+        self.private_branch = self.public_branch = "main"
         self.env = {k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_TERMINAL_PROMPT="0", LC_ALL="C")
@@ -58,8 +62,8 @@ class Lab:
         return self.git(repo,*args).stdout.decode().strip()
     def head(self, repo):
         return self.text(repo,"rev-parse","HEAD")
-    def tip(self, remote):
-        return self.text(remote,"rev-parse","refs/heads/main")
+    def tip(self, remote, branch="main"):
+        return self.text(remote,"rev-parse",f"refs/heads/{branch}")
     def settings(self, repo, name):
         for k,v in {"user.name":name,"user.email":name+"@example.invalid",
                     "commit.gpgsign":"false","core.autocrlf":"false","push.default":"simple"}.items():
@@ -94,7 +98,7 @@ class Lab:
         return self.git(repo,"merge-base","--is-ancestor",a,b,allowed=(0,1)).returncode==0
     def save_checkpoint(self):
         state={"private":self.head(self.private),"public":self.head(self.public),
-               "private_branch":"main","public_branch":"main"}
+               "private_branch":self.private_branch,"public_branch":self.public_branch}
         self.state.write_text(json.dumps(state,indent=2)+"\n",encoding="utf-8")
         return state
     def checkpoint(self):
@@ -138,9 +142,44 @@ class Lab:
     def pull_public(self):
         self.git(self.public,"pull","--ff-only")
     def push_public(self):
-        self.git(self.public,"push","origin","main")
+        self.git(self.public,"push","-u","origin",self.public_branch)
     def push_private(self):
         self.git(self.private,"push")
+    def branch_pair(self, name, mode="switch"):
+        """Create a pair at this synchronized checkpoint; local experiment only."""
+        self.git(self.private,"check-ref-format","--branch",name)
+        from sync_experiment import projected
+        check(self.checkpoint()["private"]==self.head(self.private)
+              and self.checkpoint()["public"]==self.head(self.public), "Branch creation requires a current checkpoint")
+        check(projected(self.tree(self.private))==self.tree(self.public),"Branch creation requires corresponding content")
+        key=re.sub(r"[^A-Za-z0-9._-]", "-",name)[:40]+"-"+hashlib.sha256(name.encode()).hexdigest()[:12]
+        child=copy.copy(self)
+        child.private_branch=child.public_branch=name
+        child.state=self.root/"checkpoints"/(key+".json")
+        child.state.parent.mkdir(exist_ok=True)
+        check(not child.state.exists(),"Branch checkpoint already exists")
+        if mode=="switch":
+            self.git(self.private,"switch","-c",name)
+            self.git(self.public,"switch","-c",name)
+        elif mode in ("clone","worktree"):
+            child.private=self.private.parent/("private-"+key)
+            child.public=self.public.parent/("local-"+key)
+            self.git(self.private,"worktree","add","-b",name,child.private)
+            if mode=="worktree":
+                self.git(self.public,"worktree","add","-b",name,child.public)
+            else:
+                self.git(self.public,"branch",name)
+                self.git(self.public,"push","-u","origin",name)
+                self.git(None,"clone","--no-local","--branch",name,self.origin,child.public)
+                self.settings(child.public,"publisher")
+        else: raise ValueError("Unknown pairing mode")
+        child.git(child.private,"push","-u","private",name)
+        child.git(child.public,"push","-u","origin",name)
+        child.save_checkpoint()
+        return child
+    def select_pair(self):
+        self.git(self.private,"switch",self.private_branch)
+        self.git(self.public,"switch",self.public_branch)
     def public_history_safe(self):
         from sync_experiment import excluded
         for repo in (self.public,self.origin):
