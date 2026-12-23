@@ -25,9 +25,9 @@ The local workspace has no .NET SDK; Python syntax and source/skill format check
 | Installed skill lifecycle and ownership safeguards | PASS | PASS |
 | Linked skill directory refusal | PASS | PASS |
 | Two releases, client import and public object isolation | PASS | PASS |
-| Previous product regression jobs | All 3 passed | Still running at report time |
+| Previous product regression jobs | All 3 passed | All 3 passed |
 
-The private package artifact [GitPublish-0.1.0-alpha.8](https://github.com/gcapnias/git-publish/actions/runs/51123095831/artifacts/17573382966) was published by the successful Ubuntu M5 job. It expires on 2027-01-21. See the workflow run for the final status of the remaining regression jobs.
+The private package artifact [GitPublish-0.1.0-alpha.8](https://github.com/gcapnias/git-publish/actions/runs/51123095831/artifacts/17573382966) was published by the successful Ubuntu M5 job. It expires on 2027-01-21. All 8 jobs subsequently passed.
 
 ## Readiness disposition
 

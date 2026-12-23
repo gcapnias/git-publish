@@ -146,3 +146,5 @@ actual independent agent behavior. Do not give the agents real secrets.
 See the M6 CI workflow and its console output. Hosted and interactive results
 must be recorded with provider, date, exact tool version and observed verdict.
 No hosted or interactive result is asserted until it has actually run.
+
+[Recorded M6 results and open deployment gates](GITPUBLISH-M6-RESULTS.md).

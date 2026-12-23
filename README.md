@@ -166,3 +166,5 @@ The preview package is distributed as a private GitHub Actions artifact and can 
 ## M6 pilot
 
 See the [real-world pilot and production validation guide](docs/GITPUBLISH-M6-PILOT.md) for the synthetic multi-developer harness, hosted test setup and interactive agent acceptance rubric.
+
+[M6 cross-platform results and remaining deployment gates](docs/GITPUBLISH-M6-RESULTS.md).
