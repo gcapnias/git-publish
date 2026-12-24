@@ -56,3 +56,6 @@ Local integrated Linux validation: [all 30 feasibility cases passed](../tests/Ev
 All review regression tests run as disposable repositories; fresh Linux and Windows product CI must verify them before merge.
 
 - #17: Git line-oriented output removes only one terminating LF; repository path and remote configuration whitespace are preserved. Adjacent repositories with trailing whitespace must remain independent during preview, approval and rollback. Linux exercises space, tab, CR and newline path suffixes; both platforms verify invalid whitespace in remote and push-default configuration is rejected. Windows skips only the unsupported path-name fixtures.
+
+- #18: resolve the complete symbolic HEAD and remove only the literal `refs/heads/` prefix, consistently in doctor, preflight, preview, approval recheck and paired checkout validation. A same-named tag cannot alter branch identity or bypass push overrides; detached HEAD refuses initialization.
+- #19: strict UTF-8 stdout decoding preserves all metadata, including a leading U+FEFF character; interpret an optional BOM only during blob validation. Remote names and reference lists are not trimmed. Test BOM-prefixed remote names, push overrides, branch names and stale approvals, plus optional BOM policy and prohibited blob content. Both platforms run these new regressions.

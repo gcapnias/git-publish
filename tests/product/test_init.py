@@ -2,9 +2,10 @@
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 import tempfile
-from test_cli import ROOT, PROJECT, run, cli
+from test_cli import ROOT, PROJECT, run, cli, doctor_json
 
 def git(repo,*args):
     return run(["git",*args],cwd=repo).strip()
@@ -282,6 +283,105 @@ def path_whitespace_regression(root):
         git(corp,"config","--unset",key)
     print("Remote and push-default whitespace rejection: PASS",flush=True)
 
+def metadata_snapshot(corp,private,public):
+    return (unchanged(corp,private,public),snapshot(corp),
+            git(corp,"status","--porcelain=v1"),
+            tuple(sorted(p.name for p in (corp/".git").glob("gitpublish*"))))
+
+def reject_override(corp,private,public,plan,key,value):
+    git(corp,"config",key,value)
+    before=metadata_snapshot(corp,private,public)
+    for args in (("--dry-run",),("--approve",plan["planId"])):
+        result=invoke(corp,public,*args,code=3)
+        assert "push remote" in result["error"].lower(),result
+        assert metadata_snapshot(corp,private,public)==before
+    git(corp,"config","--unset",key)
+
+def exact_branch(repo):
+    raw=subprocess.check_output(["git","symbolic-ref","HEAD"],cwd=repo)
+    assert raw.endswith(b"\n") and raw.startswith(b"refs/heads/"),raw
+    return raw[len(b"refs/heads/"):-1].decode("utf-8")
+
+def assert_pair_branch(corp,private,public,branch):
+    before=metadata_snapshot(corp,private,public)
+    preview=invoke(corp,public,"--dry-run")
+    assert preview["branch"]==branch and preview["canApply"],preview
+    assert metadata_snapshot(corp,private,public)==before
+    assert doctor_json(cli("doctor","--repo",str(corp),"--json"))["branch"]==branch
+    result=invoke(corp,public,"--approve",preview["planId"])
+    assert result["applied"] and result["branch"]==branch
+    pair=corp/".git/gitpublish/public"
+    assert exact_branch(pair)==branch and exact_branch(corp)==branch
+    state=json.loads((corp/".git/gitpublish/state.json").read_text(encoding="utf-8"))
+    assert state["branch"]==branch
+    assert init_json(cli("init","--repo",str(corp),"--rollback","--json"))["rolledBack"]
+    # Rollback intentionally retains an archive; all original refs/config stay unchanged.
+    assert metadata_snapshot(corp,private,public)[:-1]==before[:-1]
+
+def branch_identity_regressions(root):
+    root.mkdir()
+    for kind in ("empty","shared"):
+        corp,private,public=fixture(root/kind,kind)
+        git(corp,"tag","main")
+        git(corp,"remote","add","another-public",str(public))
+        assert git(corp,"symbolic-ref","--short","HEAD")=="heads/main"
+        plan=invoke(corp,public,"--dry-run")
+        assert plan["branch"]=="main",plan
+        reject_override(corp,private,public,plan,"branch.main.pushRemote","another-public")
+        assert_pair_branch(corp,private,public,"main")
+    corp,private,public=fixture(root/"detached","shared")
+    git(corp,"checkout","--detach","HEAD")
+    before=metadata_snapshot(corp,private,public)
+    assert not doctor_json(cli("doctor","--repo",str(corp),"--json",code=4))["branch"]
+    assert invoke(corp,public,"--dry-run",code=4)["error"]
+    assert metadata_snapshot(corp,private,public)==before
+    print("Exact branch identity, ambiguous tag and push override: PASS",flush=True)
+
+def bom_metadata_regressions(root):
+    root.mkdir()
+    bom="\ufeff"
+    corp,private,public=fixture(root/"push-remotes","empty")
+    git(corp,"remote","add",bom+"origin",str(public))
+    plan=invoke(corp,public,"--dry-run")
+    for key in ("remote.pushDefault","branch.main.pushRemote"):
+        reject_override(corp,private,public,plan,key,bom+"origin")
+    # A sole BOM-prefixed remote is not the literal corporate origin.
+    git(corp,"remote","remove","origin")
+    before=metadata_snapshot(corp,private,public)
+    result=doctor_json(cli("doctor","--repo",str(corp),"--json",code=4))
+    assert not result["originPresent"],result
+    assert invoke(corp,public,"--dry-run",code=3)["error"]
+    assert metadata_snapshot(corp,private,public)==before
+
+    for kind in ("empty","shared"):
+        corp,private,public=fixture(root/("branch-"+kind),kind)
+        if kind=="empty":
+            old_plan=invoke(corp,public,"--dry-run")
+        else:
+            seed=root/("branch-"+kind)/"seed"
+            git(seed,"switch","-c",bom+"main")
+            git(seed,"push",str(public),"refs/heads/"+bom+"main")
+        git(corp,"switch","-c",bom+"main")
+        assert exact_branch(corp)==bom+"main"
+        if kind=="empty":
+            before=metadata_snapshot(corp,private,public)
+            assert invoke(corp,public,"--approve",old_plan["planId"],code=4)["error"]
+            assert metadata_snapshot(corp,private,public)==before
+        git(corp,"remote","add","another-public",str(public))
+        plan=invoke(corp,public,"--dry-run")
+        assert plan["branch"]==bom+"main",plan
+        reject_override(corp,private,public,plan,"branch."+bom+"main.pushRemote","another-public")
+        assert_pair_branch(corp,private,public,bom+"main")
+
+    # Blob decoding still accepts an optional UTF-8 BOM but must inspect the text after it.
+    corp,private,public=fixture(root/"blob","empty")
+    (corp/"bom.txt").write_bytes(b"\xef\xbb\xbfversion https://git-lfs.github.com/spec/v1\n")
+    commit(corp,"BOM-prefixed unsupported LFS pointer")
+    before=metadata_snapshot(corp,private,public)
+    assert invoke(corp,public,"--dry-run",code=3)["error"]
+    assert metadata_snapshot(corp,private,public)==before
+    print("Exact BOM metadata, branch identity and blob decoding: PASS",flush=True)
+
 def main():
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
@@ -314,5 +414,7 @@ def main():
         format_regressions(root/"formats")
         cache_regression(root/"cache")
         path_whitespace_regression(root/"path-whitespace")
+        branch_identity_regressions(root/"branch-identity")
+        bom_metadata_regressions(root/"bom-metadata")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()

@@ -65,8 +65,7 @@ internal static class Initialization
             byte[] config=File.ReadAllBytes(configPath);
             string configHash=Hash(config);
             await Preflight(root,gitDir);
-            string branch=await Read(root,"symbolic-ref","--quiet","--short","HEAD");
-            if (branch.StartsWith('-') || branch.Any(char.IsControl)) throw new InitException("Unsupported branch.");
+            string branch=await RequireBranch(root);
             string p=await Read(root,"rev-parse","--verify","HEAD^{commit}");
             string origin=await ReadSingle(root,"remote","get-url","--all","origin");
             string originPush=await ReadSingle(root,"remote","get-url","--push","--all","origin");
@@ -107,6 +106,8 @@ internal static class Initialization
                         throw new InitException("Upstream advanced during preview. Retry.");
                 }
                 await ValidateIsolation(candidate);
+                if (await RequireBranch(candidate)!=branch)
+                    throw new InitException("Public candidate branch changed or is not a branch.");
                 string publicFormat=await Read(candidate,"rev-parse","--show-object-format");
                 if(publicFormat!=corporateFormat ||
                     (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
@@ -115,7 +116,7 @@ internal static class Initialization
                 if (publicHead is not null)
                 {
                     var publicBlobs=new HashSet<string>(StringComparer.Ordinal);
-                    var commits=(await Read(candidate,"rev-list","--all")).Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+                    var commits=(await Read(candidate,"rev-list","--all")).Split('\n',StringSplitOptions.RemoveEmptyEntries);
                     if (commits.Length>1000) throw new InitException("M1 public history scan limit exceeded.");
                     foreach(var commit in commits)
                     {
@@ -144,7 +145,7 @@ internal static class Initialization
                 if (!string.Equals(approval,id,StringComparison.Ordinal)) throw new InitException("Plan changed or approval ID is incorrect.");
                 // Recheck local state and upstream after clone/scan, before any mutation.
                 await Preflight(root,gitDir);
-                if (await Read(root,"rev-parse","HEAD")!=p || await Read(root,"symbolic-ref","--short","HEAD")!=branch ||
+                if (await Read(root,"rev-parse","HEAD")!=p || await RequireBranch(root)!=branch ||
                     Hash(File.ReadAllBytes(configPath))!=configHash || await Probe(root,publicIdentity,branch)!=publicHead ||
                     await Read(root,"rev-parse","--show-object-format")!=corporateFormat ||
                     (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
@@ -172,17 +173,17 @@ internal static class Initialization
         foreach(string marker in new[]{"MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"})
             if(File.Exists(Path.Combine(gitDir,marker))||Directory.Exists(Path.Combine(gitDir,marker)))
                 throw new InitException("Git operation is in progress.");
-        var remotes=(await Read(root,"remote")).Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+        var remotes=(await Read(root,"remote")).Split('\n',StringSplitOptions.RemoveEmptyEntries);
         if (!remotes.Contains("origin")||remotes.Contains("upstream"))
             throw new InitException("Expected private origin and no pre-existing upstream.",3);
         var config=await Git.RunAsync(root,"config","--get-regexp","^(url\\..*\\.(insteadof|pushinsteadof)|include.*\\.path|remote\\.origin\\.push|extensions\\.worktreeconfig)$");
         if(config.ExitCode!=1) throw new InitException("Existing URL rewrites, includes, push refspecs or worktree config require review.",3);
         var push=await Git.RunAsync(root,"config","--get-all","remote.pushDefault");
-        if(push.ExitCode!=1 && (push.ExitCode!=0 || WithoutFinalLf(push.Output)!="origin"))
+        if(push.ExitCode!=1 && (push.ExitCode!=0 || Git.WithoutFinalLf(push.Output)!="origin"))
             throw new InitException("Existing default push remote requires review.",3);
-        string branch=await Read(root,"symbolic-ref","--short","HEAD");
+        string branch=await RequireBranch(root);
         var branchPush=await Git.RunAsync(root,"config","--get-all","branch."+branch+".pushRemote");
-        if(branchPush.ExitCode!=1 && (branchPush.ExitCode!=0||WithoutFinalLf(branchPush.Output)!="origin"))
+        if(branchPush.ExitCode!=1 && (branchPush.ExitCode!=0||Git.WithoutFinalLf(branchPush.Output)!="origin"))
             throw new InitException("Existing branch push remote requires review.",3);
     }
 
@@ -216,7 +217,7 @@ internal static class Initialization
     {
         string refs=await Read(root,"ls-remote","--refs","--",remote);
         if(refs.Length==0) return null;
-        var rows=refs.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        var rows=refs.Split('\n',StringSplitOptions.RemoveEmptyEntries);
         foreach(var line in rows)
         {
             var fields=line.Split('\t');
@@ -254,7 +255,12 @@ internal static class Initialization
     {
         if(!long.TryParse(await Read(repo,"cat-file","-s",oid),out long size)||size>4*1024*1024)
             throw new InitException("M1 blob scan limit exceeded.",3);
-        try { return await Require(repo,"cat-file","blob",oid); }
+        try
+        {
+            string value=await Require(repo,"cat-file","blob",oid);
+            // An optional leading UTF-8 BOM is a text-file convention, not a Git metadata convention.
+            return value.StartsWith('\uFEFF')?value[1..]:value;
+        }
         catch(DecoderFallbackException) { throw new InitException("Unsupported non-UTF-8 Git blob.",3); }
     }
     private static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated)
@@ -301,6 +307,8 @@ internal static class Initialization
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
             await ValidateIsolation(paired);
+            if(await RequireBranch(paired)!=plan.Branch)
+                throw new InitException("Paired public branch changed or is not a branch.");
             if(await Read(paired,"rev-parse","--show-object-format")!=plan.ObjectFormat)
                 throw new InitException("Paired public object format changed.",3);
             if(plan.PublicHead is null && (await Read(paired,"for-each-ref","--format=%(refname)")).Length!=0)
@@ -365,10 +373,9 @@ internal static class Initialization
         if(r.ExitCode!=0) throw new InitException("Git operation failed; verify access and repository state.",7);
         return r.Output;
     }
-    // Git writes LF-terminated records to stdout. Remove exactly that delimiter,
-    // never whitespace belonging to a path or config value (including a trailing CR on Unix).
-    private static string WithoutFinalLf(string output)=>output.EndsWith('\n')?output[..^1]:output;
-    private static async Task<string> Read(string dir,params string[] args)=>WithoutFinalLf(await Require(dir,args));
+    private static async Task<string> RequireBranch(string dir)=>
+        await Git.ReadBranchAsync(dir)??throw new InitException("Unsupported or detached branch.");
+    private static async Task<string> Read(string dir,params string[] args)=>Git.WithoutFinalLf(await Require(dir,args));
     private static async Task<string> ReadSingle(string dir,params string[] args)
     {
         string s=await Read(dir,args);

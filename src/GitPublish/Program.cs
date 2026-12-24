@@ -103,17 +103,16 @@ internal static class Cli
             return new(false, null, false, false, false, null, "Git executable is unavailable or failed.");
 
         var inside = await Git.RunAsync(directory, "rev-parse", "--is-inside-work-tree");
-        if (inside.ExitCode != 0 || inside.Output.Trim() != "true")
-            return new(false, version.Output.Trim(), false, false, false, null, "Not a Git working repository.");
+        if (inside.ExitCode != 0 || Git.WithoutFinalLf(inside.Output) != "true")
+            return new(false, Git.WithoutFinalLf(version.Output), false, false, false, null, "Not a Git working repository.");
 
         var remotes = await Git.RunAsync(directory, "remote");
-        var branch = await Git.RunAsync(directory, "symbolic-ref", "--quiet", "--short", "HEAD");
-        var names = remotes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? branchName = await Git.ReadBranchAsync(directory);
+        var names = remotes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         bool origin = remotes.ExitCode == 0 && names.Contains("origin", StringComparer.Ordinal);
         bool upstream = remotes.ExitCode == 0 && names.Contains("upstream", StringComparer.Ordinal);
-        string? branchName = branch.ExitCode == 0 ? branch.Output.Trim() : null;
         bool ok = origin && !string.IsNullOrEmpty(branchName);
-        return new(ok, version.Output.Trim(), true, origin, upstream, branchName,
+        return new(ok, Git.WithoutFinalLf(version.Output), true, origin, upstream, branchName,
             ok ? "Basic local prerequisites present. This does not certify publication safety or remote identity."
                : "Missing origin or checked-out branch. Review before initialization.");
     }
@@ -130,6 +129,21 @@ internal sealed record DoctorResult(
 internal static class Git
 {
     internal sealed record Result(int ExitCode, string Output);
+
+    // Git writes LF-terminated records. Preserve all characters belonging to the data.
+    internal static string WithoutFinalLf(string output) => output.EndsWith('\n') ? output[..^1] : output;
+
+    internal static async Task<string?> ReadBranchAsync(string directory)
+    {
+        const string prefix = "refs/heads/";
+        var result = await RunAsync(directory, "symbolic-ref", "--quiet", "HEAD");
+        if (result.ExitCode != 0) return null;
+        string reference = WithoutFinalLf(result.Output);
+        // --short is ambiguous when a tag and branch share a name.
+        if (!reference.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        string branch = reference[prefix.Length..];
+        return branch.Length == 0 || branch.StartsWith('-') || branch.Any(char.IsControl) ? null : branch;
+    }
 
     public static async Task<Result> RunAsync(string directory, params string[] arguments)
     {
@@ -177,9 +191,9 @@ internal static class Git
             await stderr; // Drain, but do not echo raw Git messages that may contain credentials.
             await stdout;
             byte[] bytes = raw.ToArray();
-            // Preserve explicit UTF-8 BOM handling without accepting any other encoding.
-            int offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-            return new(process.ExitCode, new UTF8Encoding(false, true).GetString(bytes, offset, bytes.Length - offset));
+            // Preserve metadata exactly, including a leading U+FEFF in a ref or remote name.
+            // Blob interpretation handles its own optional UTF-8 BOM separately.
+            return new(process.ExitCode, new UTF8Encoding(false, true).GetString(bytes));
         }
         catch (OperationCanceledException)
         {
