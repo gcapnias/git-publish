@@ -27,13 +27,19 @@ if (args.Length == 2 && args[0] == "--overflow")
     }
 }
 
-ProcessStartInfo Child(string mode, string path)
+if (args.Length == 2 && args[0] == "--echo")
+{
+    await Console.OpenStandardInput().CopyToAsync(Console.OpenStandardOutput());
+    return;
+}
+
+ProcessStartInfo Child(string mode, string path, bool input = false)
 {
     string executable = Environment.ProcessPath ?? throw new Exception("Test executable path unavailable.");
     var info = new ProcessStartInfo(executable)
     {
-        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-        CreateNoWindow = true
+        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = input,
+        CreateNoWindow = true, StandardInputEncoding = input ? new System.Text.UTF8Encoding(false) : null
     };
     if (string.Equals(Path.GetFileNameWithoutExtension(executable),"dotnet",StringComparison.OrdinalIgnoreCase))
         info.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
@@ -46,14 +52,20 @@ var scratch = Directory.CreateTempSubdirectory("gitpublish-process-regression-")
 bool safeToDelete = false;
 try
 {
-    foreach (var (mode, expected, limit) in new[]{
-        ("--writer", "time limit", TimeSpan.FromSeconds(4)),
-        ("--overflow", "stdout output limit", TimeSpan.FromSeconds(15))})
+    const string echo = "100644 blob sample\tpath\nπ\n";
+    var result = await GitProcess.RunAsync(Child("--echo","unused",true),TimeSpan.FromSeconds(15),4096,4096,echo);
+    if(result.ExitCode!=0||result.Output!=echo)throw new Exception("Stdin byte round trip failed.");
+    var discarded = await GitProcess.RunAsync(Child("--echo","unused",true),TimeSpan.FromSeconds(15),4096,4096,echo,captureStdout:false);
+    if(discarded.ExitCode!=0||discarded.Output.Length!=0)throw new Exception("Scanner output was retained.");
+    foreach (var (mode, expected, limit, input) in new[]{
+        ("--writer", "time limit", TimeSpan.FromSeconds(4), (string?)null),
+        ("--writer", "time limit", TimeSpan.FromSeconds(4), new string('x', 1024*1024)),
+        ("--overflow", "stdout output limit", TimeSpan.FromSeconds(15), (string?)null)})
     {
         string path = Path.Combine(scratch,mode[2..]);
         try
         {
-            await GitProcess.RunAsync(Child(mode,path),limit,4096,4096);
+            await GitProcess.RunAsync(Child(mode,path,input is not null),limit,4096,4096,input);
             throw new Exception("Writing process unexpectedly completed.");
         }
         catch (GitResourceLimitException ex) when (ex.Message.Contains(expected,StringComparison.Ordinal)) { }
@@ -70,7 +82,7 @@ try
         File.Delete(path);
     }
     safeToDelete=true;
-    Console.WriteLine("Writing subprocess deadline and overflow termination before cleanup: PASS");
+    Console.WriteLine("Stdin round trip, redacted output, subprocess deadline and overflow termination before cleanup: PASS");
 }
 finally
 {

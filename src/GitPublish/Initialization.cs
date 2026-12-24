@@ -336,7 +336,7 @@ internal static class Initialization
         validated.Add(e.Oid);
         // This is a conservative text check, not a general secret scanner.
     }
-    private static async Task ValidateScratchRoot(string root)
+    internal static async Task ValidateScratchRoot(string root)
     {
         // Check before creating anything or making a public transport request. A Git
         // discovery ceiling isolates configuration, but does not keep scratch out of

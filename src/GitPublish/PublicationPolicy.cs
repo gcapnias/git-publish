@@ -47,7 +47,7 @@ internal sealed class PublicationPolicy
     }
 }
 
-internal sealed class InitException(string message, int exitCode = 4) : Exception(message)
+internal class InitException(string message, int exitCode = 4) : Exception(message)
 {
     public int ExitCode { get; } = exitCode;
 }
