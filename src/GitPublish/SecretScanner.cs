@@ -32,12 +32,8 @@ internal static class SecretScanner
         try { File.WriteAllText(file+".required","Gitleaks required\n");File.WriteAllText(temp,JsonSerializer.Serialize(settings));File.Move(temp,file,true); }
         finally { if(File.Exists(temp))File.Delete(temp); }
     }
-    public static async Task Validate(string common,string repo,Initialization.Entry entry,HashSet<string> validated)
-    {
-        if(validated.Contains(entry.Oid))return;
-        await Initialization.ValidateBlob(repo,entry,validated);
-        if(Configured(common))await ValidateText(common,await Initialization.Blob(repo,entry.Oid));
-    }
+    public static Task Validate(string common,string repo,Initialization.Entry entry,HashSet<string> validated)
+        => Initialization.ValidateBlob(repo,entry,validated,value=>ValidateText(common,value));
     public static async Task ValidateText(string common,string value)
     {
         if(!Configured(common))return;

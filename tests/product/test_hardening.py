@@ -1,6 +1,8 @@
 """M2.1 integration tests. Only disposable repositories; real Gitleaks optional via argument."""
 import os
 import subprocess
+import shlex
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -148,6 +150,31 @@ def scanning(root,scanner):
     initialize(corp,public);gp(corp,"hooks","install")
     gp(corp,"scanner","configure","--executable",str(scanner))
     assert gp(corp,"verify")["scannerConfigured"]
+    # #37: a unique eligible blob should be loaded once per verification, even
+    # with a real scanner configured. Count actual cat-file calls using a POSIX
+    # forwarding shim; the behavioral scanner cases below run on both platforms.
+    commit(corp,"fresh-public.txt",b"\xef\xbb\xbfpublic unique scanner input\n","Unique eligible blob")
+    oid=git(corp,"rev-parse","HEAD:fresh-public.txt")
+    if os.name!="nt":
+        real_git=shutil.which("git")
+        assert real_git
+        shimdir=root/"git-shim";shimdir.mkdir()
+        shim=shimdir/"git"
+        trace=root/"git-invocations.txt"
+        shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GP_TEST_GIT_TRACE\"\nexec "+shlex.quote(real_git)+" \"$@\"\n",encoding="utf-8")
+        shim.chmod(0o700)
+        env=dict(os.environ,PATH=str(shimdir)+os.pathsep+os.environ["PATH"],GP_TEST_GIT_TRACE=str(trace))
+        from test_cli import run
+        import json
+        # Invoke the installed tool directly for instrumentation: native Git
+        # can prepend its exec-path to PATH when launching a subcommand.
+        report=json.loads(run(["git-publish","verify","--json"],cwd=corp,env=env))
+        assert report["ok"] and report["scannerConfigured"]
+        calls=trace.read_text(encoding="utf-8").splitlines()
+        for mode in ("-s","blob"):
+            matching=[line for line in calls if line.endswith(f"cat-file {mode} {oid}")]
+            assert len(matching)==1,(mode,matching)
+        print("M2.1 configured scanner reads eligible blob once: PASS",flush=True)
     # Synthetic test key only, with an inline allow directive that must not suppress the scan.
     fake=b"AWS_ACCESS_KEY_ID=AKIAZ3XY7QWERTYUIOP2 # gitleaks:allow\n"
     write(corp,"product.txt",fake);git(corp,"add","product.txt")
@@ -165,7 +192,9 @@ def scanning(root,scanner):
 def main():
     with tempfile.TemporaryDirectory(prefix="gitpublish hardening ",ignore_cleanup_errors=True) as tmp:
         root=Path(tmp)
-        worktrees(root/"worktrees")
+        # #36: cover the actual platform alternate-list delimiter, plus quotes
+        # and a literal backslash on Unix (not valid Windows filename characters).
+        worktrees(root/("worktrees"+os.pathsep+('team"quote\\path' if os.name!="nt" else "team path")))
         independent(root/"developers")
         note_limits(root/"notes-limits")
         if len(sys.argv)>1:scanning(root/"scanner",Path(sys.argv[1]).resolve())

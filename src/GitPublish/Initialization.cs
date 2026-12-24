@@ -326,13 +326,16 @@ internal static class Initialization
         }
         catch(DecoderFallbackException) { throw new InitException("Unsupported non-UTF-8 Git blob.",3); }
     }
-    internal static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated)
+    internal static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated,
+        Func<string,Task>? additionalValidation=null)
     {
         if(validated.Contains(e.Oid)) return;
         string value=await Blob(repo,e.Oid);
         if(value.Contains('\0')||value.StartsWith("version https://git-lfs.github.com/spec/v1")||value.Contains("PRIVATE_SENTINEL")||System.Text.RegularExpressions.Regex.IsMatch(value,@"-----BEGIN [A-Z ]*PRIVATE KEY-----"))
             throw new InitException("Unsupported or suspicious eligible content.",3);
-        // Cache only successful validation and only for this repository/operation.
+        // Additional validation receives the exact normalized text already checked.
+        // Cache only after every requested validator has succeeded.
+        if(additionalValidation is not null)await additionalValidation(value);
         validated.Add(e.Oid);
         // This is a conservative text check, not a general secret scanner.
     }

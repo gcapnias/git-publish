@@ -183,6 +183,22 @@ internal static class Git
     internal static Task<Result> RunIsolatedAsync(string directory, string objects, string alternate, params string[] arguments)
         => RunCoreAsync(directory, null, false, arguments, objects: objects, alternate: alternate);
 
+    // Git parses alternates as a platform-delimited list. C-style quoting
+    // represents one path regardless of delimiters, quotes or backslashes.
+    internal static string QuoteAlternatePath(string path)
+    {
+        if(path.Contains('\0'))throw new ArgumentException("Invalid Git alternate path.");
+        var quoted=new StringBuilder().Append('"');
+        foreach(char ch in path)
+        {
+            if(ch is '"' or '\\')quoted.Append('\\').Append(ch);
+            else if(ch<' '||ch=='\u007f')
+                quoted.Append('\\').Append(Convert.ToString((int)ch,8).PadLeft(3,'0'));
+            else quoted.Append(ch);
+        }
+        return quoted.Append('"').ToString();
+    }
+
     private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, bool hookIndex, string[] arguments,
         string? input = null, string? objects = null, string? alternate = null)
     {
@@ -208,7 +224,7 @@ internal static class Git
         if(objects is not null)
         {
             info.Environment["GIT_OBJECT_DIRECTORY"]=objects;
-            info.Environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"]=alternate!;
+            info.Environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"]=QuoteAlternatePath(alternate!);
         }
         info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
