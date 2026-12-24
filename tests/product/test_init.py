@@ -1,6 +1,7 @@
 """M1 disposable local initialization tests. No network or real repository mutation."""
 import json
 import os
+import shutil
 from pathlib import Path
 import tempfile
 from test_cli import ROOT, PROJECT, run, cli
@@ -222,6 +223,65 @@ def cache_regression(root):
     assert unchanged(corp,private,public)==before
     print("OID cache and independent protected path checks: PASS",flush=True)
 
+def path_whitespace_regression(root):
+    root.mkdir()
+    # Windows normalizes or disallows trailing whitespace in directory names.
+    # Check the adjacent-repository hazard only on platforms that support it.
+    if os.name!="nt":
+        for label,suffix in (("space"," "),("tab","\t"),("carriage-return","\r"),("newline","\n")):
+            neighbor,private,public=fixture(root/label,"shared")
+            corp=neighbor.with_name(neighbor.name+suffix)
+            shutil.copytree(neighbor,corp)
+            # Distinct private HEADs make a preview of the wrong checkout observable.
+            (corp/".claude/secret.txt").write_bytes(b"PRIVATE_SENTINEL selected checkout\n")
+            selected_head=commit(corp,"Selected checkout private change")
+            assert selected_head!=git(neighbor,"rev-parse","HEAD")
+            original=unchanged(corp,private,public)
+            neighbor_plan=invoke(neighbor,public,"--dry-run")
+            assert invoke(neighbor,public,"--approve",neighbor_plan["planId"])["applied"]
+            neighbor_pair=neighbor/".git/gitpublish"
+
+            def neighbor_state():
+                metadata=tuple(sorted((p.relative_to(neighbor_pair).as_posix(),p.read_bytes())
+                                      for p in neighbor_pair.rglob("*") if p.is_file()))
+                return (unchanged(neighbor,private,public),snapshot(neighbor),
+                        git(neighbor,"status","--porcelain=v1"),metadata,
+                        tuple(sorted(p.name for p in (neighbor/".git").glob("gitpublish*"))))
+
+            before=neighbor_state()
+            preview=invoke(corp,public,"--dry-run")
+            assert preview["privateHead"]==selected_head and preview["planId"]!=neighbor_plan["planId"]
+            assert unchanged(corp,private,public)==original and neighbor_state()==before
+            assert invoke(corp,public,"--approve",neighbor_plan["planId"],code=4)["error"]
+            assert unchanged(corp,private,public)==original and neighbor_state()==before
+            applied=invoke(corp,public,"--approve",preview["planId"])
+            assert applied["applied"] and applied["privateHead"]==selected_head
+            assert (corp/".git/gitpublish/state.json").is_file() and neighbor_state()==before
+            rolled=init_json(cli("init","--repo",str(corp),"--rollback","--json"))
+            assert rolled["rolledBack"] and unchanged(corp,private,public)==original
+            assert len(list((corp/".git").glob("gitpublish-rollback-*")))==1
+            assert neighbor_state()==before
+        print("Adjacent repository whitespace preview/apply/rollback: PASS",flush=True)
+    else:
+        print("Adjacent repository trailing whitespace: SKIP (Windows path semantics)",flush=True)
+
+    # These are config data, not path delimiters; refuse them rather than trim.
+    corp,private,public=fixture(root/"remote-config","shared")
+    for value in (" "+str(private),str(private)+" "):
+        git(corp,"remote","set-url","origin",value)
+        before=unchanged(corp,private,public)
+        outcome=invoke(corp,public,"--dry-run",code=3)
+        assert "Invalid remote address" in outcome["error"],outcome
+        assert unchanged(corp,private,public)==before
+    git(corp,"remote","set-url","origin",str(private))
+    for key in ("remote.pushDefault","branch.main.pushRemote"):
+        git(corp,"config",key,"origin ")
+        before=unchanged(corp,private,public)
+        assert invoke(corp,public,"--dry-run",code=3)["error"]
+        assert unchanged(corp,private,public)==before
+        git(corp,"config","--unset",key)
+    print("Remote and push-default whitespace rejection: PASS",flush=True)
+
 def main():
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
@@ -253,5 +313,6 @@ def main():
         encoding_regressions(root/"encoding")
         format_regressions(root/"formats")
         cache_regression(root/"cache")
+        path_whitespace_regression(root/"path-whitespace")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()

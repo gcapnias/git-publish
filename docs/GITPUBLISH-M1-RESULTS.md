@@ -54,3 +54,5 @@ Local integrated Linux validation: [all 30 feasibility cases passed](../tests/Ev
 - #16: corrupt rollback JSON returns the versioned error contract and exit 4, preserving config, state and refs until valid state is restored.
 
 All review regression tests run as disposable repositories; fresh Linux and Windows product CI must verify them before merge.
+
+- #17: Git line-oriented output removes only one terminating LF; repository path and remote configuration whitespace are preserved. Adjacent repositories with trailing whitespace must remain independent during preview, approval and rollback. Linux exercises space, tab, CR and newline path suffixes; both platforms verify invalid whitespace in remote and push-default configuration is rejected. Windows skips only the unsupported path-name fixtures.

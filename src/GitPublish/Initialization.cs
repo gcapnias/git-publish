@@ -178,11 +178,11 @@ internal static class Initialization
         var config=await Git.RunAsync(root,"config","--get-regexp","^(url\\..*\\.(insteadof|pushinsteadof)|include.*\\.path|remote\\.origin\\.push|extensions\\.worktreeconfig)$");
         if(config.ExitCode!=1) throw new InitException("Existing URL rewrites, includes, push refspecs or worktree config require review.",3);
         var push=await Git.RunAsync(root,"config","--get-all","remote.pushDefault");
-        if(push.ExitCode!=1 && (push.ExitCode!=0 || push.Output.Trim()!="origin"))
+        if(push.ExitCode!=1 && (push.ExitCode!=0 || WithoutFinalLf(push.Output)!="origin"))
             throw new InitException("Existing default push remote requires review.",3);
         string branch=await Read(root,"symbolic-ref","--short","HEAD");
         var branchPush=await Git.RunAsync(root,"config","--get-all","branch."+branch+".pushRemote");
-        if(branchPush.ExitCode!=1 && (branchPush.ExitCode!=0||branchPush.Output.Trim()!="origin"))
+        if(branchPush.ExitCode!=1 && (branchPush.ExitCode!=0||WithoutFinalLf(branchPush.Output)!="origin"))
             throw new InitException("Existing branch push remote requires review.",3);
     }
 
@@ -365,7 +365,10 @@ internal static class Initialization
         if(r.ExitCode!=0) throw new InitException("Git operation failed; verify access and repository state.",7);
         return r.Output;
     }
-    private static async Task<string> Read(string dir,params string[] args)=>(await Require(dir,args)).Trim();
+    // Git writes LF-terminated records to stdout. Remove exactly that delimiter,
+    // never whitespace belonging to a path or config value (including a trailing CR on Unix).
+    private static string WithoutFinalLf(string output)=>output.EndsWith('\n')?output[..^1]:output;
+    private static async Task<string> Read(string dir,params string[] args)=>WithoutFinalLf(await Require(dir,args));
     private static async Task<string> ReadSingle(string dir,params string[] args)
     {
         string s=await Read(dir,args);
