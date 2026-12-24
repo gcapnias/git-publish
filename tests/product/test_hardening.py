@@ -1,5 +1,6 @@
 """M2.1 integration tests. Only disposable repositories; real Gitleaks optional via argument."""
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -52,9 +53,32 @@ def worktrees(root):
     git(work,"push","--atomic","-u","origin","HEAD",NOTES+":"+NOTES)
     git(work,"tag","-d","feature")
     assert gp(work,"verify")["ok"] # branch tracking config permitted
+    # #33: safe additions cannot mask removal or duplication of approved rows.
+    config=corp/".git/config"
+    tracked=config.read_bytes()
+    try:
+        for args in (("--unset","branch.main.remote"),("--unset","branch.main.merge"),
+                     ("--add","branch.main.remote","origin"),("--add","branch.feature.remote","origin")):
+            config.write_bytes(tracked)
+            git(work,"config",*args)
+            result=gp(work,"verify",code=4)
+            assert "pairing state or local config changed" in result["error"].lower(),result
+    finally:
+        config.write_bytes(tracked)
+    assert gp(work,"verify")["ok"]
     commit(corp,"main.txt",b"main second\n","Public main second")
     git(corp,"merge","--no-ff","feature","-m","Clean merge")
     merge=git(corp,"rev-parse","HEAD");notes(corp,merge)
+    verify=gp(corp,"verify")
+    assert verify["ok"] and verify["commits"][-1]["classification"]=="private-merge"
+    # #35: a message-only amend preserves the clean merge's tree and parents.
+    tree=git(corp,"rev-parse","HEAD^{tree}")
+    parents=git(corp,"show","-s","--format=%P","HEAD")
+    git(corp,"commit","--amend","-m","Clean merge revised message")
+    revised=git(corp,"rev-parse","HEAD")
+    assert revised!=merge and git(corp,"rev-parse","HEAD^{tree}")==tree
+    assert git(corp,"show","-s","--format=%P","HEAD")==parents
+    notes(corp,revised)
     verify=gp(corp,"verify")
     assert verify["ok"] and verify["commits"][-1]["classification"]=="private-merge"
     # Direct public push refused from a linked worktree too.
@@ -90,6 +114,35 @@ def independent(root):
     gp(corp,"notes","fetch");gp(corp,"notes","merge",code=4)
     print("M2.1 divergent developer notes union and deletion refusal: PASS",flush=True)
 
+def note_limits(root):
+    # #34: create real canonical note trees without generating tens of thousands
+    # of commits. Notes may refer to unreachable objects; verification reads all
+    # note entries and must never install a flat union it cannot read back.
+    corp,private,public=fixture(root,"shared")
+    initialize(corp,public)
+    blob=subprocess.check_output(["git","hash-object","-w","--stdin"],cwd=corp,
+                                 input=b"Private\n",timeout=90).decode().strip()
+    assert len(blob)==40
+    def note_history(start,count):
+        rows="".join(f"100644 blob {blob}\t{i:040x}\n" for i in range(start,start+count)).encode("ascii")
+        tree=subprocess.check_output(["git","mktree"],cwd=corp,input=rows,timeout=90).decode().strip()
+        tip=git(corp,"commit-tree",tree,"-m","Synthetic note history")
+        actual=subprocess.check_output(["git","ls-tree","-r","-z",tip],cwd=corp,timeout=90)
+        assert len(actual)==count*94 and len(actual)<8_000_000
+        return tip
+    local=note_history(1,45_000)
+    git(corp,"update-ref",NOTES,local)
+    assert gp(corp,"verify")["ok"]
+    for count,expected in ((45_000,"output byte limit"),(56_000,"note scan limit")):
+        incoming=note_history(100_000,count)
+        git(corp,"update-ref","refs/gitpublish/incoming-notes",incoming)
+        before=snapshot(corp)
+        result=gp(corp,"notes","merge",code=4)
+        assert not result["ok"] and expected in result["error"].lower(),result
+        assert snapshot(corp)==before and git(corp,"rev-parse",NOTES)==local
+        assert gp(corp,"verify")["ok"]
+    print("M2.1 note union byte/entry limits preserve readable refs: PASS",flush=True)
+
 def scanning(root,scanner):
     corp,private,public=fixture(root,"shared")
     initialize(corp,public);gp(corp,"hooks","install")
@@ -114,6 +167,7 @@ def main():
         root=Path(tmp)
         worktrees(root/"worktrees")
         independent(root/"developers")
+        note_limits(root/"notes-limits")
         if len(sys.argv)>1:scanning(root/"scanner",Path(sys.argv[1]).resolve())
         else: print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()

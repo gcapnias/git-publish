@@ -5,6 +5,7 @@ internal static class CommitSafety
 {
     private const string NotesRef = "refs/notes/gitpublish";
     private const string NoteText = "Private\n";
+    private const int NoteEntryLimit = 100_000;
     private static readonly string[] HookNames = ["pre-commit", "post-commit", "pre-push", "post-rewrite", "pre-merge-commit", "post-merge"];
     private static string LegacyScript(string name) => "#!/bin/sh\n# GitPublish managed hook v1\nexec git publish hook " + name + " \"$@\"\n";
     private static string Script(string name,bool chained)
@@ -151,18 +152,39 @@ internal static class CommitSafety
         async Task<string[]> Canonical(string file)
         {
             string raw=await Initialization.Require(root,"config","--file",file,"--no-includes","--null","--list");
-            return raw.Split('\0',StringSplitOptions.RemoveEmptyEntries).Where(row=>
-            {
-                int n=row.IndexOf('\n');if(n<0)return true;
-                string key=row[..n],value=row[(n+1)..];
-                if(!key.StartsWith("branch.",StringComparison.Ordinal))return true;
-                int dot=key.LastIndexOf('.');if(dot<=7)return true;
-                string branch=key[7..dot],field=key[(dot+1)..];
-                return !(field=="remote"&&value=="origin"||field=="merge"&&value=="refs/heads/"+branch);
-            }).ToArray();
+            return raw.Split('\0',StringSplitOptions.RemoveEmptyEntries);
+        }
+        static string Key(string row)
+        {
+            int n=row.IndexOf('\n');
+            return n<0?row:row[..n];
+        }
+        static bool SafeTracking(string row)
+        {
+            int n=row.IndexOf('\n');if(n<0)return false;
+            string key=row[..n],value=row[(n+1)..];
+            if(!key.StartsWith("branch.",StringComparison.Ordinal))return false;
+            int dot=key.LastIndexOf('.');if(dot<=7)return false;
+            string branch=key[7..dot],field=key[(dot+1)..];
+            return field=="remote"&&value=="origin"||field=="merge"&&value=="refs/heads/"+branch;
         }
         string[] actual=await Canonical(config), expectedEntries=await Canonical(approved);
-        return actual.SequenceEqual(expectedEntries);
+        var approvedKeys=expectedEntries.Select(Key).ToHashSet(StringComparer.Ordinal);
+        var addedKeys=new HashSet<string>(StringComparer.Ordinal);
+        // Keep all approved rows (including repeats and their order). Exclude only
+        // new safe tracking keys, once each, rather than filtering both snapshots.
+        var retained=new List<string>();
+        foreach(string row in actual)
+        {
+            string key=Key(row);
+            if(!approvedKeys.Contains(key)&&SafeTracking(row))
+            {
+                if(!addedKeys.Add(key))return false;
+                continue;
+            }
+            retained.Add(row);
+        }
+        return retained.SequenceEqual(expectedEntries);
     }
     private static void ManageHooks(string common,bool install,bool chain)
     {
@@ -279,7 +301,7 @@ internal static class CommitSafety
             if(fields.Length!=3||fields[0]!="100644"||fields[1]!="blob"||!Oid(fields[2])||!Oid(target)||!result.TryAdd(target,fields[2]))
                 throw new InitException("Malformed note tree.");
         }
-        if(result.Count>100000)throw new InitException("Note scan limit exceeded.");
+        if(result.Count>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
         return result;
     }
     private static async Task<string?> Ref(string root,string name)
@@ -402,7 +424,18 @@ internal static class CommitSafety
     }
     private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
     {
-        string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>"100644 blob "+x.Value+"\t"+x.Key+"\n"));
+        // The flat canonical tree must remain readable by ReadNotes. Each ls-tree
+        // record has exactly the same bytes as its mktree input row (NUL vs LF).
+        if(map.Count>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
+        const string prefix="100644 blob ";
+        long bytes=0;
+        foreach(var pair in map)
+        {
+            if(!Oid(pair.Key)||!Oid(pair.Value))throw new InitException("Malformed note tree.");
+            bytes+=prefix.Length+pair.Value.Length+1+pair.Key.Length+1;
+            if(bytes>Git.StdoutLimit)throw new InitException("Canonical note tree exceeds the Git output byte limit.");
+        }
+        string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>prefix+x.Value+"\t"+x.Key+"\n"));
         var tree=await Git.RunInputAsync(c.Root,input,"mktree");
         if(tree.ExitCode!=0||!Oid(Git.WithoutFinalLf(tree.Output)))throw new InitException("Cannot build note tree.");
         var args=new List<string>{"commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
@@ -425,7 +458,7 @@ internal static class CommitSafety
                 if(r.ExitCode!=0)throw new InitException("Cannot read staged index.");
                 var kind=Classify(c.Policy,r.Output.Split('\0',StringSplitOptions.RemoveEmptyEntries));
                 if(name=="pre-commit"&&kind is not ("private" or "public") &&
-                    !(kind=="empty"&&((await Classification(c,c.Head)) is "private" or "public")))
+                    !(kind=="empty"&&((await Classification(c,c.Head)) is "private" or "public" or "private-merge")))
                     throw new InitException("Separate private/public changes; empty or policy changes require review.");
                 if(name=="pre-merge-commit"&&kind=="policy-change")throw new InitException("Policy changes require review.");
                 var staged=await Git.RunIndexAsync(c.Root,"ls-files","--stage","-z");
