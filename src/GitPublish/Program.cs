@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.1";
+    internal const string Version = "0.1.0-alpha.2";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -13,7 +14,11 @@ internal static class Cli
                git publish doctor [--repo <directory>] [--json]
 
         doctor  Read-only local Git and repository diagnostics.
-        Initialization, synchronization and publication are not implemented yet.
+        init    Preview or explicitly approve a local repository pairing.
+               git publish init --upstream <url> --dry-run [--repo <directory>] [--json]
+               git publish init --upstream <url> --approve <plan-id> [--repo <directory>] [--json]
+               git publish init --rollback [--repo <directory>] [--json]
+        Synchronization and publication are not implemented yet.
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -29,6 +34,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
+        if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
             Console.Error.WriteLine("Unknown or not-yet-implemented command. Use --help.");
@@ -134,13 +140,19 @@ internal static class Git
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false, true),
+            StandardErrorEncoding = Encoding.UTF8
         };
         // Do not allow inherited repository overrides to inspect a different checkout.
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             info.Environment.Remove(key);
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("core.fsmonitor=false");
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("protocol.ext.allow=never");
         foreach (string argument in arguments)
             info.ArgumentList.Add(argument);
 
@@ -153,7 +165,7 @@ internal static class Git
         {
             return new(1, "");
         }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
         try

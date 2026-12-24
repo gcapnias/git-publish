@@ -1,6 +1,8 @@
 """Final investigation: initialization, recovery, ordinary pushes and coordinated branches."""
 from pathlib import Path
 import shutil
+import os
+import stat
 from lab import Lab, check
 from cases_gate_d import blocked, preserved
 from ancestry_experiment import NOTES, note_map, mark_private, install_classification_hooks, verify_range, fetch_public, merge_public
@@ -9,9 +11,18 @@ from workflow_experiment import prepare_publication, resume_publication, ref
 from shared_state_experiment import SharedState, adopt_checkpoint
 from recovery_experiment import Interrupted
 
+def remove_fixture(path):
+    # Only disposable lab checkout. Git pack files are read-only on Windows.
+    def retry(func, name, exc):
+        if not isinstance(exc, PermissionError):
+            raise exc
+        os.chmod(name, stat.S_IWRITE | stat.S_IREAD)
+        func(name)
+    shutil.rmtree(path,onexc=retry)
+
 def corporate(root,shared=True,empty=False):
     l=Lab(root).setup(shared=shared)
-    shutil.rmtree(l.public)
+    remove_fixture(l.public)
     l.git(l.private,"remote","rename","private","origin")
     l.git(l.private,"config","remote.pushDefault","origin")
     if empty:
@@ -46,7 +57,7 @@ def tc21(root):
     blocked(lambda:initialize(q,q.origin),"Unrelated histories require explicit approval")
     # Refusal leaves only the isolated candidate clone, not corporate remote configuration.
     check("upstream" not in q.text(q.private,"remote").splitlines(),"Corporate config changed on refusal")
-    shutil.rmtree(q.public)
+    remove_fixture(q.public)
     check(initialize(q,q.origin,approve_unrelated=True)["status"]=="ready","Approved unrelated pairing failed")
     check(q.ancestor(q.private,q.head(q.public),q.head(q.private)),"Approved public history not integrated")
     q.public_history_safe()

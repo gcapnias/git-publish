@@ -1,0 +1,47 @@
+# M1 — Initialization and policy (first bounded product increment)
+
+Version `0.1.0-alpha.2`. Native Git commands and local configuration only. No public commit, ref update, synchronization, notes or hook installation is implemented.
+
+## CLI
+
+```powershell
+git publish init --upstream "https://example.com/team/product.git" --dry-run --json
+git publish init --upstream "https://example.com/team/product.git" --approve <plan-id> --json
+git publish init --rollback --json
+```
+
+Without an approval ID, init is a preview; it may read the public repository and clone it into an owned temporary directory, but does not change the corporate checkout or remote refs. When interactive and no URL is supplied it prompts for it. JSON mode requires the URL. The plan binds current private HEAD, branch, public tip, policy hash, effective remote addresses, local config hash and readiness. Approval reruns the preview and refuses stale or incorrect IDs. It records counts, not protected paths or remote credentials.
+
+A committed UTF-8 `.gitpublishignore` with anchored literal path or directory rules is required. No wildcards/negation; reserved policy/tool paths protected automatically. Case-insensitive match for exclusions; reject case collisions and ambiguous Windows names. Restrict to regular non-executable UTF-8 text blobs, cap individual blobs at 4 MiB and public commit scan at 1000 commits. Scan selected public branch history for reserved paths and synthetic marker/LFS content. This is not a general secret scanner.
+
+Approved local pairing retains existing corporate origin, creates an isolated non-checked-out public clone at `.git/gitpublish/public`, with only upstream as remote, and configures corporate upstream with a deliberately disabled push URL. This is a local guard only. It sets default push to origin. No branch or notes refspec changes beyond the new public fetch refspec. The private pair metadata is outside the product tree.
+
+| Condition | Disposition | Can pair? |
+|---|---|---|
+| Matching tree, public tip already ancestor | shared-baseline-candidate | Yes |
+| Matching tree, no shared public ancestor | integration-required | Yes (no merge) |
+| Empty upstream | first-release-required | Yes (no root commit yet) |
+| Different product content | reconciliation-required | No |
+| Protected public history / invalid policy / dirty checkout / wrong URLs | Block | No |
+
+No trusted release checkpoint is established in M1. Subsequent M2/M3 must verify and integrate history and create a reviewed baseline.
+
+## Config transaction and rollback
+
+Use Git's exclusive config.lock, fingerprint the original bytes and stage a new configuration and isolated public clone under the private Git directory. Before replacing config, install state with original/configured hashes and an original config backup (private). Apply updates no remote refs. Explicit rollback verifies current config still equals the tool-created or original bytes, restores original bytes and archives the isolated pair locally rather than deleting it. A modified configuration is not overwritten. A crash immediately after metadata installation is detected by existing state; rollback can restore the old configuration. Other interruption stages, lock cleanup after a killed process, durability and cross-host concurrency are not fully validated.
+
+## Test status and limitations
+
+Linux Gate F TC21–TC24 passed after the fixture cleanup patch. Product acceptance cases in `tests/product/test_init.py` passed on both Linux and Windows in [CI run 50808864689](https://github.com/gcapnias/git-publish/actions/runs/50808864689), along with compile, CLI smoke tests, tool packaging and installed Git subcommand invocation. The local execution environment has no .NET SDK; actual builds were performed in CI.
+
+The second Windows feasibility run passed TC01–TC20; TC21–TC24 failed during disposable checkout deletion (Windows read-only pack indexes). The lab cleanup is adjusted to chmod only files inside the disposable fixture on PermissionError; rerun restricted to these four cases. [Windows run 50808864667](https://github.com/gcapnias/git-publish/actions/runs/50808864667) passed TC21, TC23 and TC24; TC22 was still running when this validation record was written.
+
+M1 initial scope is standard single-worktree repositories, HTTPS (without embedded credentials) and absolute local bare remotes, matching branch names, no custom origin push refspecs or URL rewrites/includes. HTTPS behavior is not yet validated against real providers. URL alias equivalence, SSH, full filter setup wizard, arbitrary historical content, notes/hooks, first-root and unrelated-history integration, general secret detection, crash recovery and actual publication remain subsequent work. Do not use this as a production publication tool.
+
+## Integration with reviewed M0
+
+The M1 review branch starts from merged M0 and retains both accepted CLI fixes: doctor JSON schema version 1 and rejection of option tokens as values. For consistency with the versioning and usage contracts, init now also emits schemaVersion 1 for every structured response, with malformed option values rejected as usage errors (exit 2, stderr-only). Tests cover preview, approval, blocked or failed operations, rollback, and explicit relative option-like directory paths. No private state format is changed by the CLI JSON field.
+
+The historical Windows M1 Gate F rerun completed successfully for TC21–TC24. The current review branch retains the full 30-case Windows matrix, including TC25, TC28 and TC29 which were blocked on the same pack cleanup problem in M0. The historical product evidence is not a substitute for fresh integrated CI.
+
+Local integrated Linux validation: [all 30 feasibility cases passed](../tests/Evidence/M1-review/linux-full.json). Python product tests compile syntactically; the local host has no .NET SDK, so fresh build, initialization and packaging tests run on GitHub Actions.
