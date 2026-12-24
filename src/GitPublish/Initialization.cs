@@ -297,17 +297,22 @@ internal static class Initialization
             string path=row[(tab+1)..]; PublicationPolicy.ValidatePath(path);
             if(fields.Length!=3||fields[1]!="blob"||fields[0]!="100644")
                 throw new InitException("Unsupported Git file mode.",3);
-            string prefix="";
-            foreach(var segment in path.Split('/'))
-            {
-                prefix=prefix.Length==0?segment:prefix+"/"+segment;
-                if(folded.TryGetValue(prefix,out var old)&&old!=prefix)
-                    throw new InitException("Case-insensitive path collision.",3);
-                folded[prefix]=prefix;
-            }
+            ValidatePathPrefixes(path,folded);
             result.Add(path,new(fields[0],fields[2]));
         }
         return result;
+    }
+    // Call with an OrdinalIgnoreCase dictionary shared across the full tree or index.
+    internal static void ValidatePathPrefixes(string path,Dictionary<string,string> folded)
+    {
+        string prefix="";
+        foreach(var segment in path.Split('/'))
+        {
+            prefix=prefix.Length==0?segment:prefix+"/"+segment;
+            if(folded.TryGetValue(prefix,out var old)&&old!=prefix)
+                throw new InitException("Case-insensitive path collision.",3);
+            folded[prefix]=prefix;
+        }
     }
     internal static async Task<string> Blob(string repo,string oid,bool stripBom=true)
     {

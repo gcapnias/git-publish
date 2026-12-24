@@ -19,7 +19,7 @@ internal static class CommitSafety
         output["schemaVersion"]=1;
         Console.WriteLine(output.ToJsonString(options));
     }
-    private static bool Oid(string value) => (value.Length is 40 or 64) && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    private static bool Oid(string? value) => value is not null && (value.Length is 40 or 64) && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
     private static string[] Lines(string s) => s.Split('\n',StringSplitOptions.RemoveEmptyEntries);
 
     public static async Task<int> RunAsync(string[] args)
@@ -140,6 +140,12 @@ internal static class CommitSafety
                     using(var f=new FileStream(p,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     {created.Add(p);f.Write(Encoding.UTF8.GetBytes(Script(name)));}
                     if(!OperatingSystem.IsWindows()) File.SetUnixFileMode(p,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+                }
+                else if(install&&!OperatingSystem.IsWindows())
+                {
+                    var mode=File.GetUnixFileMode(p);
+                    if((mode&UnixFileMode.UserExecute)==0)
+                        File.SetUnixFileMode(p,mode|UnixFileMode.UserExecute);
                 }
                 else if(!install&&File.Exists(p)) File.Delete(p);
             }
@@ -278,12 +284,14 @@ internal static class CommitSafety
                 var staged=await Git.RunIndexAsync(c.Root,"ls-files","--stage","-z");
                 if(staged.ExitCode!=0)throw new InitException("Cannot inspect staged index.");
                 var stagedBlobs=new HashSet<string>(StringComparer.Ordinal);
+                var folded=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
                 foreach(string row in staged.Output.Split('\0',StringSplitOptions.RemoveEmptyEntries))
                 {
                     int tab=row.IndexOf('\t');if(tab<0)throw new InitException("Invalid staged entry.");
                     string path=row[(tab+1)..];PublicationPolicy.ValidatePath(path);
                     var fields=row[..tab].Split(' ');
                     if(fields.Length!=3||fields[0]!="100644"||fields[2]!="0"||!Oid(fields[1]))throw new InitException("Unsupported staged entry.");
+                    Initialization.ValidatePathPrefixes(path,folded);
                     if(!c.Policy.IsProtected(path))await Initialization.ValidateBlob(c.Root,new(fields[0],fields[1]),stagedBlobs);
                 }
                 return 0;

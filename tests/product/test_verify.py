@@ -1,5 +1,7 @@
 """M2 acceptance: actual installed Git subcommand, native hooks and disposable remotes."""
 import json
+import os
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -61,8 +63,46 @@ def main():
         assert not gp(corp,"hooks","install",code=4)["ok"]
         assert existing.read_bytes()==b"#!/bin/sh\n# user hook\n" and not (hooks/"pre-commit").exists()
         existing.unlink()
-        gp(corp,"hooks","install");gp(corp,"hooks","install")
+        gp(corp,"hooks","install")
+        # #29: reinstall must repair permissions without modifying managed hook bytes.
+        managed=[hooks/name for name in ("pre-commit","post-commit","pre-push","post-rewrite")]
+        contents=[path.read_bytes() for path in managed]
+        if os.name!="nt":
+            for path in managed:
+                path.chmod(stat.S_IMODE(path.stat().st_mode)&~(stat.S_IXUSR|stat.S_IXGRP|stat.S_IXOTH))
+        gp(corp,"hooks","install")
+        assert [path.read_bytes() for path in managed]==contents
+        if os.name!="nt":
+            assert all(path.stat().st_mode&stat.S_IXUSR for path in managed)
         assert gp(corp,"verify")["commits"]==[]
+        # #31: valid JSON with missing/null required OIDs fails with the normal schema.
+        state=corp/".git/gitpublish/state.json"
+        original=state.read_bytes()
+        try:
+            for damaged in ({},dict(json.loads(original),privateHead=None)):
+                state.write_text(json.dumps(damaged),encoding="utf-8")
+                result=gp(corp,"verify",code=4)
+                assert not result["ok"] and not result["publicationReady"],result
+                assert "pairing state" in result["error"].lower(),result
+        finally:
+            state.write_bytes(original)
+        assert gp(corp,"verify")["ok"]
+        # #30: prefixes, not just whole path names, must be case-consistent.
+        # Use the index directly so this regression also works on case-insensitive
+        # filesystems without needing two differently cased working directories.
+        baseline=git(corp,"rev-parse","HEAD")
+        blob=git(corp,"rev-parse","HEAD:product.txt")
+        try:
+            for path in ("Foo/a.txt","foo/b.txt"):
+                git(corp,"-c","core.ignoreCase=false","update-index","--add","--cacheinfo",
+                    f"100644,{blob},{path}")
+            result=subprocess.run(["git","commit","-m","Case collision"],cwd=corp,
+                                  capture_output=True,text=True,timeout=90)
+            assert result.returncode!=0 and "case-insensitive path collision" in result.stderr.lower(),result
+            assert git(corp,"rev-parse","HEAD")==baseline
+        finally:
+            git(corp,"reset","--hard","HEAD")
+        assert gp(corp,"verify")["ok"]
         write(corp,".claude/secret.txt",b"PRIVATE_SENTINEL changed\n")
         git(corp,"add",".claude");git(corp,"commit","-m","Private only")
         private_commit=git(corp,"rev-parse","HEAD")
