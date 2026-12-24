@@ -30,7 +30,7 @@ flowchart LR
 
 ## Current status: implementation foundation
 
-The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing; publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
+The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification; publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -44,7 +44,7 @@ Gate F confirms the revised remote convention and bounded lifecycle from initial
 
 - [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–F results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
-- [src/](src/) — .NET 10 product CLI (help, version, doctor, initialization preview and approved local pairing).
+- [src/](src/) — .NET 10 product CLI (help, version, doctor, initialization, commit classification and verification).
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
 
 ## Run the experiments
@@ -74,7 +74,24 @@ Each execution generates new disposable repositories, command logs, and JSON res
 
 Build with the .NET 10 SDK: `dotnet build src/GitPublish/GitPublish.csproj`. For smoke tests: `python tests/product/test_cli.py`. For initialization tests: `python tests/product/test_init.py`. The [M0 product CI](docs/GITPUBLISH-M0-RESULTS.md) passed build, smoke tests, packing, installation and Git subcommand invocation on Linux and Windows. The [first Windows feasibility run](docs/GITPUBLISH-WINDOWS-VALIDATION.md) passed 18 cases, failed TC07 and timed out before TC20–TC24; the historical split rerun passed TC01–TC20 (including TC07) but TC21–TC24 failed on read-only Git pack cleanup. M0's final PR also failed TC25, TC28 and TC29 for the same cleanup issue. M1 adds a targeted disposable-checkout removal retry and retains all 30 Windows feasibility cases in PR CI; the historical M1 Gate F rerun passed TC21–TC24. Fresh integrated results must be checked independently of product tests.
 
+## M2 commit safety (experimental)
+
+After approved initialization, install the managed hooks explicitly:
+
+```sh
+git publish hooks install
+git publish verify --json
+git publish verify --repair
+git push --atomic origin HEAD refs/notes/gitpublish:refs/notes/gitpublish
+git publish notes fetch
+git publish notes merge
+```
+
+Private-only commits receive a note in `refs/notes/gitpublish`; public-only commits remain unmarked. Mixed changes and cross-boundary renames are blocked by pre-commit. Verification independently checks all commits since initialization; note repair is explicit. No commits are published to upstream. Existing custom hooks and linked worktrees are refused, not overwritten. Use `git publish hooks uninstall` before initialization rollback. Divergent notes need manual review. Local hooks are bypassable; use disposable repositories only. See [M2 implementation and limits](docs/GITPUBLISH-M2-RESULTS.md).
+
 ## Documents
+
+- [M2 commit safety](docs/GITPUBLISH-M2-RESULTS.md)
 
 - [M1 initialization and policy](docs/GITPUBLISH-M1-RESULTS.md)
 - [PR #1 review results (TC25–TC30)](docs/GITPUBLISH-PR1-REVIEW-RESULTS.md)
