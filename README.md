@@ -6,7 +6,7 @@ Companies increasingly use coding-agent instructions, skills, commands, architec
 
 ## The idea
 
-Preserve the existing development layout and let Git manage two histories. Gate F retains the existing corporate `origin` as private and adds the user-supplied public remote as `upstream`. A separate public synchronization checkout associated only with upstream is paired for each corresponding branch. Earlier Gates A–E use the historical private/origin naming in their fixtures. Synchronize eligible committed product content in both directions, without ever pushing private Git history to origin.
+Preserve the existing development layout and let Git manage two histories. Gate F retains the existing corporate `origin` as private and adds the user-supplied public remote as `upstream`. A separate public synchronization checkout associated only with upstream is paired for each corresponding branch. Earlier Gates A–E use the historical private/origin naming in their fixtures. Synchronize eligible committed product content in both directions, without ever pushing private Git history to upstream.
 
 A private, versioned exclusion file defines which project paths are not eligible for public publication. For example:
 
@@ -28,9 +28,9 @@ flowchart LR
     L <--> O[upstream: client or public remote]
 ```
 
-## Current status: feasibility investigation
+## Current status: implementation foundation
 
-This is **not a production tool**. All twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation.
+The product implementation has begun with read-only CLI diagnostics; publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -44,7 +44,7 @@ Gate F confirms the revised remote convention and bounded lifecycle from initial
 
 - [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–F results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
-- [src/](src/) — reserved for the eventual product implementation.
+- [src/](src/) — .NET 10 product CLI foundation (help, version, read-only doctor).
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
 
 ## Run the experiments
@@ -70,7 +70,16 @@ python3 -m venv .venv
 
 Each execution generates new disposable repositories, command logs, and JSON results in `tests/Results/` by default. The experiments never connect to real remote repositories. Previous runs are preserved, and generated state is ignored by Git.
 
+## Product foundation
+
+Build with the .NET 10 SDK: `dotnet build src/GitPublish/GitPublish.csproj`. For smoke tests: `python tests/product/test_cli.py`. The [M0 product CI](docs/GITPUBLISH-M0-RESULTS.md) passed build, smoke tests, packing, installation and Git subcommand invocation on Linux and Windows. The [first Windows feasibility run](docs/GITPUBLISH-WINDOWS-VALIDATION.md) passed 18 cases, failed TC07 and timed out before TC20–TC24; the historical split rerun passed TC01–TC20 (including TC07) but TC21–TC24 failed on read-only Git pack cleanup. This feasibility issue is deferred to M1. The M0 review branch re-runs the expanded feasibility suite separately from product smoke tests.
+
 ## Documents
+
+- [PR #1 review results (TC25–TC30)](docs/GITPUBLISH-PR1-REVIEW-RESULTS.md)
+- [M0 product CLI results](docs/GITPUBLISH-M0-RESULTS.md)
+- [Revised technical specification and implementation milestones](docs/GITPUBLISH-TECHNICAL-SPECIFICATION.md)
+- [Windows validation follow-up](docs/GITPUBLISH-WINDOWS-VALIDATION.md)
 
 - [Product brief (initial working draft)](docs/GITPUBLISH-PRODUCT-BRIEF.md)
 - [Technical feasibility investigation](docs/GITPUBLISH-TECHNICAL-FEASIBILITY.md)
@@ -84,4 +93,4 @@ Each execution generates new disposable repositories, command logs, and JSON res
 
 - [Gate F results: initiation and release lifecycle (TC21–TC24)](docs/GITPUBLISH-GATE-F-RESULTS.md)
 
-The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. Product design decisions will follow experimental evidence.
+The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. The revised technical specification is the product architecture baseline.

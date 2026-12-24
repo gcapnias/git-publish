@@ -27,7 +27,7 @@ def move(lab, repo, source, dest):
 
 def tc07(root):
     lab=Lab(root/"sequential-renames").setup()
-    # Private -> public ordinary rename and native case-only rename on this Linux filesystem.
+    # Private -> public ordinary rename and native case-only rename on the current filesystem.
     move(lab,lab.private,"src/Service.cs","src/RenamedService.cs")
     reconcile(lab); paired(lab); lab.push_public(); lab.push_private()
     check("src/Service.cs" not in lab.tree(lab.public),"Stale public filename")
@@ -35,6 +35,19 @@ def tc07(root):
     move(lab,lab.private,"src/RenamedService.cs","src/renamedservice.cs")
     reconcile(lab); paired(lab); lab.push_public(); lab.push_private()
     check("src/RenamedService.cs" not in lab.tree(lab.public),"Stale case-only filename")
+    # On a case-sensitive filesystem, a separate ignored destination
+    # must not be confused with the tracked old spelling.
+    l=Lab(root/"ignored-case-destination").setup()
+    old="src/Service.cs"; new="src/service.cs"
+    if not (l.public/new).exists():
+        move(l,l.private,old,new)
+        with (l.public/".git/info/exclude").open("a",encoding="utf-8") as f:
+            f.write("\n/"+new+"\n")
+        l.write(l.public,new,b"ignored local contents\n")
+        check(l.clean(l.public),"Fixture is not ignored")
+        stopped(l,"Unexpected destination path")
+        check((l.public/new).read_bytes()==b"ignored local contents\n","Ignored file overwritten")
+        check((l.public/old).read_bytes()==PRODUCT[old],"Tracked file changed")
     # Client rename and deletion.
     lab.git(lab.client,"pull","--ff-only")
     move(lab,lab.client,"src/renamedservice.cs","src/ClientService.cs")
@@ -76,7 +89,7 @@ def tc07(root):
     move(l,l.private,"src/Service.cs","src/Moved.cs")
     l.write(l.client,"src/Service.cs",b"client edited the old filename\n"); l.commit(l.client,"Client edit")
     l.git(l.client,"push"); l.pull_public(); stopped(l,"src/Service.cs",Conflict)
-    return "Bidirectional rename/delete, Linux case-only rename and path transitions passed; rename/edit safely stops (no semantic rename merge)."
+    return "Bidirectional rename/delete, native case-only rename and path transitions passed; rename/edit safely stops (no semantic rename merge)."
 
 def tc08(root):
     lab=Lab(root/"switching").setup()

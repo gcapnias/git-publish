@@ -4,29 +4,60 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/gitpublish-windows.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/**'
+      - '.github/workflows/gitpublish-windows.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - group: gate-a
+            cases: TC01 TC02 TC03 TC04 TC05 TC06
+          - group: gate-b
+            cases: TC07 TC08 TC09 TC10
+          - group: gate-c
+            cases: TC11 TC12 TC13
+          - group: gate-d-e
+            cases: TC14 TC15 TC16 TC17 TC18 TC19
+          - group: gate-e-recovery
+            cases: TC20
+          - group: gate-f-init-push
+            cases: TC21 TC23 TC24
+          - group: gate-f-recovery
+            cases: TC22
+          - group: pr1-review
+            cases: TC25 TC26 TC27 TC28 TC29 TC30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run all disposable Git experiments
+      - name: Run disposable Git experiments
         shell: pwsh
+        env:
+          CASES: ${{ matrix.cases }}
         run: |
           git --version
           python --version
-          & ./tests/Run-AllTests.ps1 --results "$env:RUNNER_TEMP/gitpublish-results"
+          $cases = $env:CASES -split ' '
+          & ./tests/Run-AllTests.ps1 @cases --results "$env:RUNNER_TEMP/gitpublish-results"
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gitpublish-windows-results
+          name: gitpublish-windows-${{ matrix.group }}
           path: |
             ${{ runner.temp }}/gitpublish-results/**/test-results.json
             ${{ runner.temp }}/gitpublish-results/**/failure.txt
