@@ -69,6 +69,10 @@ internal static class Cli
         {
             result = await InspectAsync(Path.GetFullPath(directory));
         }
+        catch (GitResourceLimitException ex)
+        {
+            result = new(false, null, false, false, false, null, ex.Message);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             result = new(false, null, false, false, false, null, "Invalid or inaccessible directory.");
@@ -126,9 +130,14 @@ internal sealed record DoctorResult(
     public int SchemaVersion => 1;
 }
 
+internal sealed class GitResourceLimitException(string message) : IOException(message) { }
+
 internal static class Git
 {
     internal sealed record Result(int ExitCode, string Output);
+    // Byte limits, not decoded character limits. stderr is never retained.
+    internal const int StdoutLimit = 8_000_000;
+    private const int StderrLimit = 1024 * 1024;
 
     // Git writes LF-terminated records. Preserve all characters belonging to the data.
     internal static string WithoutFinalLf(string output) => output.EndsWith('\n') ? output[..^1] : output;
@@ -226,27 +235,69 @@ internal static class Git
             return new(1, "");
         }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        // Drain raw bytes; Process.StandardOutput's reader can autodetect UTF-16/32 BOMs.
-        // Decode only after both pipes have drained, so invalid data cannot block the child.
+        // Kill immediately on deadline or either pipe reaching its limit, including
+        // when the other pipe is blocked. Await both drains before disposing buffers.
+        using var killOnCancel = timeout.Token.Register(() => TryKill(process));
         using var raw = new MemoryStream();
-        Task stdout = process.StandardOutput.BaseStream.CopyToAsync(raw, timeout.Token);
-        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        string? exceeded = null;
+        void Exceeded(string stream)
+        {
+            Interlocked.CompareExchange(ref exceeded, stream, null);
+            timeout.Cancel();
+        }
+
+        Task stdout = DrainAsync(process.StandardOutput.BaseStream, raw, StdoutLimit,
+            () => Exceeded("stdout"), timeout.Token);
+        Task stderr = DrainAsync(process.StandardError.BaseStream, null, StderrLimit,
+            () => Exceeded("stderr"), timeout.Token);
+        // Keep stdout byte-exact and discard stderr rather than retaining diagnostic secrets.
         try
         {
-            await process.WaitForExitAsync(timeout.Token);
-            await stderr; // Drain, but do not echo raw Git messages that may contain credentials.
-            await stdout;
-            byte[] bytes = raw.ToArray();
-            // Preserve metadata exactly, including a leading U+FEFF in a ref or remote name.
-            // Blob interpretation handles its own optional UTF-8 BOM separately.
-            return new(process.ExitCode, new UTF8Encoding(false, true).GetString(bytes));
+            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(timeout.Token));
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
         {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-            return new(1, "");
+            // Cancellation can surface as an I/O failure when the pipe is closed.
+            if (!timeout.IsCancellationRequested)
+            {
+                timeout.Cancel();
+                throw;
+            }
         }
+        if (exceeded is not null)
+            throw new GitResourceLimitException($"Git {exceeded} output limit exceeded; operation stopped.");
+        if (timeout.IsCancellationRequested)
+            throw new GitResourceLimitException("Git operation time limit exceeded; operation stopped.");
+        // Preserve metadata exactly, including a leading U+FEFF in a ref or remote name.
+        // Never decode a truncated buffer or allow BOM autodetection.
+        return new(process.ExitCode, new UTF8Encoding(false, true).GetString(raw.GetBuffer(), 0, (int)raw.Length));
+    }
+
+    private static async Task DrainAsync(Stream source, MemoryStream? output, int limit,
+        Action exceeded, CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        while (true)
+        {
+            // Read only the remaining allowance plus a single overflow byte.
+            int count = await source.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, limit - total + 1)),
+                cancellationToken);
+            if (count == 0) return;
+            if (count > limit - total)
+            {
+                exceeded();
+                return;
+            }
+            total += count;
+            output?.Write(buffer, 0, count);
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try { process.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
     }
 }

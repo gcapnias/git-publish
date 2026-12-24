@@ -568,6 +568,102 @@ def scratch_root_regressions(root):
     assert init_json(cli("init","--repo",str(corp),"--rollback","--json",env=temp_env(safe)))["rolledBack"]
     print("Unsafe scratch roots refused; safe sibling preview and approval: PASS",flush=True)
 
+def history_limit_regressions(root):
+    corp,private,public=fixture(root,"shared")
+    seed=root/"seed"
+    plan=invoke(corp,public,"--dry-run")
+    assert plan["canApply"]
+    # Generate a long real commit chain in one native Git process, not 998 subprocesses.
+    parent=git(seed,"rev-parse","HEAD")
+    records=[]
+    for i in range(1,999):
+        message=f"History {i}"
+        records.append(f"commit refs/heads/main\nmark :{i}\ncommitter Test <test@example.invalid> 1700000000 +0000\ndata {len(message)}\n{message}\nfrom {parent}\n\n")
+        parent=f":{i}"
+    subprocess.run(["git","fast-import","--quiet"],cwd=seed,input="".join(records).encode(),
+                   capture_output=True,check=True,timeout=90)
+    assert git(seed,"rev-list","--count","HEAD")=="999"
+    (seed/".claude").mkdir()
+    (seed/".claude/hidden.txt").write_text("protected history",encoding="utf-8")
+    commit(seed,"Protected 1000th commit")
+    git(seed,"push",str(public),"main")
+    assert git(public,"rev-list","--count","HEAD")=="1000"
+    before=metadata_snapshot(corp,private,public)
+    # At exactly 1000, continue to policy validation; do not reject on commit count.
+    result=invoke(corp,public,"--dry-run",code=4)
+    assert "protected path" in result["error"].lower(),result
+    assert metadata_snapshot(corp,private,public)==before
+    (seed/".claude/hidden.txt").unlink()
+    commit(seed,"Remove protected path")
+    git(seed,"commit","--allow-empty","-m","Beyond limit")
+    git(seed,"push",str(public),"main")
+    assert git(public,"rev-list","--count","HEAD")=="1002"
+    assert git(public,"rev-list","--count","--max-count=1001","--all")=="1001"
+    home=root/"history-trace";home.mkdir()
+    trace=home/"events.json"
+    git(root,"config","--file",str(home/".gitconfig"),"trace2.eventTarget",trace.as_posix())
+    env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),XDG_CONFIG_HOME=str(home))
+    env["DOTNET_CLI_HOME"]=env.get("DOTNET_CLI_HOME") or str(Path.home())
+    env["DOTNET_NOLOGO"]="1"
+    before=metadata_snapshot(corp,private,public)
+    for args in (("--dry-run",),("--approve",plan["planId"])):
+        result=invoke(corp,public,*args,code=4,env=env)
+        assert "history scan limit" in result["error"].lower() and not result["applied"],result
+        assert metadata_snapshot(corp,private,public)==before
+    calls=[]
+    for line in trace.read_text(encoding="utf-8").splitlines():
+        event=json.loads(line)
+        argv=event.get("argv",[])
+        if event.get("event")=="start" and "rev-list" in argv and "--all" in argv:
+            calls.append(argv)
+    assert len(calls)==2 and all("--max-count=1001" in argv for argv in calls),calls
+    print("Public history cap: exact boundary, bounded enumeration, refusal without mutation: PASS",flush=True)
+
+def output_limit_regressions(root):
+    root.mkdir()
+    corp,private,public=fixture(root/"stdout","shared")
+    plan=invoke(corp,public,"--dry-run")
+    seed=root/"stdout"/"seed"
+    base=git(seed,"rev-parse","HEAD")
+    blob=git(seed,"rev-parse","HEAD:product.txt")
+    def mktree(data):
+        return subprocess.check_output(["git","mktree"],cwd=seed,input=data.encode()).decode().strip()
+    # Reuse one subtree to amplify ls-tree output without a large pack or checkout.
+    subtree=mktree("".join(f"100644 blob {blob}\tfile{i:04d}"+'x'*160+'\n' for i in range(200)))
+    tree=mktree("".join(f"040000 tree {subtree}\tdir{i:04d}"+'x'*40+'\n' for i in range(200)))
+    tip=git(seed,"commit-tree",tree,"-p",base,"-m","Oversized tree")
+    git(seed,"push",str(public),f"{tip}:refs/heads/main")
+    native=subprocess.check_output(["git","ls-tree","-r","-z","--full-tree",tip],cwd=public)
+    assert len(native)>8_000_000
+    before=metadata_snapshot(corp,private,public)
+    for args in (("--dry-run",),("--approve",plan["planId"])):
+        result=invoke(corp,public,*args,code=4)
+        assert "stdout output limit" in result["error"].lower() and not result["applied"],result
+        assert metadata_snapshot(corp,private,public)==before
+    corp,private,public=fixture(root/"stderr","shared")
+    plan=invoke(corp,public,"--dry-run")
+    home=root/"stderr-home";home.mkdir()
+    # Git itself emits trace2 events to stderr; synthetic values only. No shell
+    # wrappers or inherited GIT_* overrides are needed by the product process.
+    config=home/".gitconfig"
+    config.write_text("[trace2]\n eventTarget = 2\n configParams = resourceprobe.*\n[resourceprobe]\n"+
+                      "".join(f" value{i} = {'x'*64000}\n" for i in range(20)),encoding="utf-8")
+    env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),XDG_CONFIG_HOME=str(home))
+    env["DOTNET_CLI_HOME"]=env.get("DOTNET_CLI_HOME") or str(Path.home())
+    env["DOTNET_NOLOGO"]="1"
+    native=subprocess.run(["git","rev-parse","--show-toplevel"],cwd=corp,
+                          env=dict(env,GIT_CONFIG_GLOBAL=str(config)),capture_output=True,check=True,timeout=30)
+    assert len(native.stderr)>1024*1024 and len(native.stdout)<1024
+    before=metadata_snapshot(corp,private,public)
+    for args in (("--dry-run",),("--approve",plan["planId"])):
+        result=invoke(corp,public,*args,code=4,env=env)
+        assert "stderr output limit" in result["error"].lower() and not result["applied"],result
+        assert metadata_snapshot(corp,private,public)==before
+    result=doctor_json(cli("doctor","--repo",str(corp),"--json",code=4,env=env))
+    assert "stderr output limit" in result["message"].lower() and not result["prerequisitesMet"],result
+    assert metadata_snapshot(corp,private,public)==before
+    print("Git stdout and stderr byte limits, structured refusal without mutation: PASS",flush=True)
+
 def main():
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
@@ -606,5 +702,7 @@ def main():
         transport_isolation_regression(root/"transport-isolation")
         shallow_history_regressions(root/"shallow-history")
         scratch_root_regressions(root/"scratch-root")
+        history_limit_regressions(root/"history-limit")
+        output_limit_regressions(root/"output-limit")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()

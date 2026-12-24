@@ -116,12 +116,15 @@ internal static class Initialization
                 if(publicFormat!=corporateFormat ||
                     (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
                     throw new InitException("Different Git object formats are unsupported.",3);
+                // Ask Git for one extra commit to detect overflow without treating a
+                // truncated history as safe. Do not scan any public tree until this passes.
+                var commits=publicHead is null ? Array.Empty<string>() :
+                    (await Read(candidate,"rev-list","--max-count=1001","--all")).Split('\n',StringSplitOptions.RemoveEmptyEntries);
+                if (commits.Length>1000) throw new InitException("M1 public history scan limit exceeded.");
                 var publicTree=publicHead is null ? new Dictionary<string,Entry>() : await Tree(candidate,publicHead);
                 if (publicHead is not null)
                 {
                     var publicBlobs=new HashSet<string>(StringComparer.Ordinal);
-                    var commits=(await Read(candidate,"rev-list","--all")).Split('\n',StringSplitOptions.RemoveEmptyEntries);
-                    if (commits.Length>1000) throw new InitException("M1 public history scan limit exceeded.");
                     foreach(var commit in commits)
                     {
                         foreach(var pair in await Tree(candidate,commit))
@@ -166,6 +169,8 @@ internal static class Initialization
             else Print(new { applied=false, error=ex.Message },json);
             return ex.ExitCode;
         }
+        catch(GitResourceLimitException ex)
+        { Print(new { applied=false, error=ex.Message },json); return 4; }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException)
         { Print(new { applied=false, error="Initialization stopped due to invalid data or filesystem access; review private metadata." },json); return 4; }
     }
@@ -248,7 +253,7 @@ internal static class Initialization
         var result=new Dictionary<string,Entry>(StringComparer.Ordinal);
         var folded=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         var raw=await Require(root,"ls-tree","-r","-z","--full-tree",commit);
-        if(raw.Length>8_000_000) throw new InitException("M1 tree scan limit exceeded.");
+        // Git's stdout byte limit is enforced before decoding the tree.
         foreach(var row in raw.Split('\0',StringSplitOptions.RemoveEmptyEntries))
         {
             int tab=row.IndexOf('\t');
