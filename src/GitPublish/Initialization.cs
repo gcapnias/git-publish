@@ -7,7 +7,7 @@ internal static class Initialization
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
     private sealed record Entry(string Mode, string Oid);
     private sealed record Plan(string PlanId, string Branch, string PrivateHead, string? PublicHead,
-        string PolicyFingerprint, int EligibleFiles, int ProtectedFiles, int Differences, string Disposition,
+        string PolicyFingerprint, string ObjectFormat, int EligibleFiles, int ProtectedFiles, int Differences, string Disposition,
         bool CanApply, bool Applied, string? Message);
     private sealed record State(string PlanId, string OriginalHash, string ConfiguredHash, string Branch,
         string PrivateHead, string? PublicHead, string PolicyFingerprint, string Disposition);
@@ -81,7 +81,9 @@ internal static class Initialization
                 throw new InitException("A committed regular .gitpublishignore is required.",3);
             var policy=new PublicationPolicy(await Blob(root,policyEntry.Oid));
             var eligible=all.Where(kv=>!policy.IsProtected(kv.Key)).ToDictionary(kv=>kv.Key,kv=>kv.Value,StringComparer.Ordinal);
-            foreach (var pair in eligible) await ValidateBlob(root,pair.Value);
+            var privateBlobs=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var pair in eligible) await ValidateBlob(root,pair.Value,privateBlobs);
+            string corporateFormat=await Read(root,"rev-parse","--show-object-format");
             string? publicHead=await Probe(root,publicIdentity,branch);
             var scratch=Directory.CreateTempSubdirectory("gitpublish-init-").FullName;
             try
@@ -89,9 +91,13 @@ internal static class Initialization
                 string candidate=Path.Combine(scratch,"public");
                 if (publicHead is null)
                 {
-                    Directory.CreateDirectory(candidate);
-                    await Require(candidate,"init","--template=","--initial-branch",branch);
-                    await Require(candidate,"remote","add","upstream",publicIdentity);
+                    // Even an empty upstream advertises its object format during clone.
+                    // Do not guess from init.defaultObjectFormat or the corporate repository.
+                    await Require(scratch,"clone","--no-checkout","--no-local","--no-tags",
+                        "--origin","upstream","--template=","--",publicIdentity,candidate);
+                    if ((await Read(candidate,"for-each-ref","--format=%(refname)")).Length!=0)
+                        throw new InitException("Upstream advanced during preview. Retry.");
+                    await Require(candidate,"symbolic-ref","HEAD","refs/heads/"+branch);
                 }
                 else
                 {
@@ -101,11 +107,14 @@ internal static class Initialization
                         throw new InitException("Upstream advanced during preview. Retry.");
                 }
                 await ValidateIsolation(candidate);
+                string publicFormat=await Read(candidate,"rev-parse","--show-object-format");
+                if(publicFormat!=corporateFormat ||
+                    (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
+                    throw new InitException("Different Git object formats are unsupported.",3);
                 var publicTree=publicHead is null ? new Dictionary<string,Entry>() : await Tree(candidate,publicHead);
                 if (publicHead is not null)
                 {
-                    if (await Read(candidate,"rev-parse","--show-object-format")!=await Read(root,"rev-parse","--show-object-format"))
-                        throw new InitException("Different Git object formats are unsupported.",3);
+                    var publicBlobs=new HashSet<string>(StringComparer.Ordinal);
                     var commits=(await Read(candidate,"rev-list","--all")).Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
                     if (commits.Length>1000) throw new InitException("M1 public history scan limit exceeded.");
                     foreach(var commit in commits)
@@ -113,7 +122,7 @@ internal static class Initialization
                         foreach(var pair in await Tree(candidate,commit))
                         {
                             if(policy.IsProtected(pair.Key)) throw new InitException("Public history contains a protected path.");
-                            await ValidateBlob(candidate,pair.Value);
+                            await ValidateBlob(candidate,pair.Value,publicBlobs);
                         }
                     }
                 }
@@ -123,8 +132,8 @@ internal static class Initialization
                 string disposition=publicHead is null?"first-release-required":differences!=0?"reconciliation-required":
                     shared?"shared-baseline-candidate":"integration-required";
                 bool allowed=publicHead is null||differences==0;
-                string id=Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{root,p,branch,privateIdentity,publicIdentity,publicHead??"",policy.Fingerprint,configHash,disposition})));
-                var plan=new Plan(id,branch,p,publicHead,policy.Fingerprint,eligible.Count,all.Count-eligible.Count,differences,disposition,allowed,false,
+                string id=Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{root,p,branch,privateIdentity,publicIdentity,publicHead??"",policy.Fingerprint,publicFormat,configHash,disposition})));
+                var plan=new Plan(id,branch,p,publicHead,policy.Fingerprint,publicFormat,eligible.Count,all.Count-eligible.Count,differences,disposition,allowed,false,
                     allowed?"Preview only; pairing does not publish or establish a trusted release baseline.":"Different product trees require reviewed reconciliation.");
                 if (approval is null)
                 {
@@ -136,7 +145,9 @@ internal static class Initialization
                 // Recheck local state and upstream after clone/scan, before any mutation.
                 await Preflight(root,gitDir);
                 if (await Read(root,"rev-parse","HEAD")!=p || await Read(root,"symbolic-ref","--short","HEAD")!=branch ||
-                    Hash(File.ReadAllBytes(configPath))!=configHash || await Probe(root,publicIdentity,branch)!=publicHead)
+                    Hash(File.ReadAllBytes(configPath))!=configHash || await Probe(root,publicIdentity,branch)!=publicHead ||
+                    await Read(root,"rev-parse","--show-object-format")!=corporateFormat ||
+                    (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
                     throw new InitException("Repository or upstream changed; rerun preview.");
                 await Apply(root,gitDir,config,candidate,publicIdentity,plan);
                 Print(plan with { Applied=true, Message="Local public pair created; no refs pushed. Baseline integration and release remain disabled." },json);
@@ -150,7 +161,7 @@ internal static class Initialization
             else Print(new { applied=false, error=ex.Message },json);
             return ex.ExitCode;
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException)
         { Print(new { applied=false, error="Initialization stopped due to invalid data or filesystem access; review private metadata." },json); return 4; }
     }
 
@@ -243,13 +254,17 @@ internal static class Initialization
     {
         if(!long.TryParse(await Read(repo,"cat-file","-s",oid),out long size)||size>4*1024*1024)
             throw new InitException("M1 blob scan limit exceeded.",3);
-        return await Require(repo,"cat-file","blob",oid);
+        try { return await Require(repo,"cat-file","blob",oid); }
+        catch(DecoderFallbackException) { throw new InitException("Unsupported non-UTF-8 Git blob.",3); }
     }
-    private static async Task ValidateBlob(string repo,Entry e)
+    private static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated)
     {
+        if(validated.Contains(e.Oid)) return;
         string value=await Blob(repo,e.Oid);
         if(value.Contains('\0')||value.StartsWith("version https://git-lfs.github.com/spec/v1")||value.Contains("PRIVATE_SENTINEL"))
             throw new InitException("Unsupported or suspicious eligible content.",3);
+        // Cache only successful validation and only for this repository/operation.
+        validated.Add(e.Oid);
         // This is a conservative text check, not a general secret scanner.
     }
     private static async Task ValidateIsolation(string candidate)
@@ -286,6 +301,10 @@ internal static class Initialization
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
             await ValidateIsolation(paired);
+            if(await Read(paired,"rev-parse","--show-object-format")!=plan.ObjectFormat)
+                throw new InitException("Paired public object format changed.",3);
+            if(plan.PublicHead is null && (await Read(paired,"for-each-ref","--format=%(refname)")).Length!=0)
+                throw new InitException("Paired empty repository contains unexpected refs.");
             if(plan.PublicHead is not null && await Read(paired,"rev-parse","HEAD")!=plan.PublicHead)
                 throw new InitException("Paired public tip changed.");
             File.WriteAllText(Path.Combine(stage,"state.json"),JsonSerializer.Serialize(new State(plan.PlanId,Hash(old),Hash(changed),plan.Branch,

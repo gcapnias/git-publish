@@ -166,13 +166,20 @@ internal static class Git
             return new(1, "");
         }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        // Drain raw bytes; Process.StandardOutput's reader can autodetect UTF-16/32 BOMs.
+        // Decode only after both pipes have drained, so invalid data cannot block the child.
+        using var raw = new MemoryStream();
+        Task stdout = process.StandardOutput.BaseStream.CopyToAsync(raw, timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
             await stderr; // Drain, but do not echo raw Git messages that may contain credentials.
-            return new(process.ExitCode, await stdout);
+            await stdout;
+            byte[] bytes = raw.ToArray();
+            // Preserve explicit UTF-8 BOM handling without accepting any other encoding.
+            int offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            return new(process.ExitCode, new UTF8Encoding(false, true).GetString(bytes, offset, bytes.Length - offset));
         }
         catch (OperationCanceledException)
         {

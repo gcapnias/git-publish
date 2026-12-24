@@ -7,15 +7,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "src/GitPublish/GitPublish.csproj"
 
-def run(args, cwd=ROOT, code=0):
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=90)
+def run(args, cwd=ROOT, code=0, env=None):
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=90, env=env)
     assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
     if code == 2:
         assert not p.stdout and p.stderr.strip(), (args, p.stdout, p.stderr)
     return p.stdout
 
-def cli(*args, code=0, cwd=ROOT):
-    return run(["dotnet", "run", "--no-build", "--project", str(PROJECT), "--", *args], cwd=cwd, code=code)
+def cli(*args, code=0, cwd=ROOT, env=None):
+    return run(["dotnet", "run", "--no-build", "--project", str(PROJECT), "--", *args], cwd=cwd, code=code, env=env)
 
 def doctor_json(output):
     result = json.loads(output)

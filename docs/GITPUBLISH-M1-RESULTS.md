@@ -45,3 +45,12 @@ The M1 review branch starts from merged M0 and retains both accepted CLI fixes: 
 The historical Windows M1 Gate F rerun completed successfully for TC21–TC24. The current review branch retains the full 30-case Windows matrix, including TC25, TC28 and TC29 which were blocked on the same pack cleanup problem in M0. The historical product evidence is not a substitute for fresh integrated CI.
 
 Local integrated Linux validation: [all 30 feasibility cases passed](../tests/Evidence/M1-review/linux-full.json). Python product tests compile syntactically; the local host has no .NET SDK, so fresh build, initialization and packaging tests run on GitHub Actions.
+
+## M1 Copilot review corrections
+
+- #13: strict raw-byte UTF-8 decoding avoids UTF-16/UTF-32 BOM autodetection; an explicit UTF-8 BOM remains accepted. Invalid policy, eligible or historical public blob encoding fails before pairing.
+- #14: empty upstreams are cloned rather than recreated using Git's default object format. Validate the candidate and installed pair against corporate format, bind the object format to the approval ID and expose it in the plan. Mismatches fail closed. Local bare remote format is also rechecked before apply.
+- #15: cache successful blob validation per repository and preview/approval operation, never protected-path decisions. A deterministic Git trace checks actual blob subprocess counts with repeated OIDs.
+- #16: corrupt rollback JSON returns the versioned error contract and exit 4, preserving config, state and refs until valid state is restored.
+
+All review regression tests run as disposable repositories; fresh Linux and Windows product CI must verify them before merge.
