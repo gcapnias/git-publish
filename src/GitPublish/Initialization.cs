@@ -70,10 +70,10 @@ internal static class Initialization
             string origin=await ReadSingle(root,"remote","get-url","--all","origin");
             string originPush=await ReadSingle(root,"remote","get-url","--push","--all","origin");
             string privateIdentity=await NormalizeRemote(root,origin);
-            if (!RemoteEquals(privateIdentity,await NormalizeRemote(root,originPush)))
+            if (!string.Equals(privateIdentity,await NormalizeRemote(root,originPush),StringComparison.Ordinal))
                 throw new InitException("Corporate origin fetch/push destinations differ.",3);
             string publicIdentity=await NormalizeRemote(root,upstream!);
-            if (RemoteEquals(privateIdentity,publicIdentity))
+            if (PossiblySameRemote(privateIdentity,publicIdentity))
                 throw new InitException("Private and public destinations must differ.",3);
             var all=await Tree(root,p);
             if (!all.TryGetValue(".gitpublishignore",out var policyEntry) || policyEntry.Mode!="100644")
@@ -83,16 +83,19 @@ internal static class Initialization
             var privateBlobs=new HashSet<string>(StringComparer.Ordinal);
             foreach (var pair in eligible) await ValidateBlob(root,pair.Value,privateBlobs);
             string corporateFormat=await Read(root,"rev-parse","--show-object-format");
-            string? publicHead=await Probe(root,publicIdentity,branch);
             var scratch=Directory.CreateTempSubdirectory("gitpublish-init-").FullName;
             try
             {
+                // Refuse to contact the upstream if Git discovers any parent repository.
+                if((await Git.RunPublicAsync(scratch,"rev-parse","--git-dir")).ExitCode!=128)
+                    throw new InitException("Public transport directory is not isolated.");
+                string? publicHead=await Probe(scratch,publicIdentity,branch);
                 string candidate=Path.Combine(scratch,"public");
                 if (publicHead is null)
                 {
                     // Even an empty upstream advertises its object format during clone.
                     // Do not guess from init.defaultObjectFormat or the corporate repository.
-                    await Require(scratch,"clone","--no-checkout","--no-local","--no-tags",
+                    await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags",
                         "--origin","upstream","--template=","--",publicIdentity,candidate);
                     if ((await Read(candidate,"for-each-ref","--format=%(refname)")).Length!=0)
                         throw new InitException("Upstream advanced during preview. Retry.");
@@ -100,7 +103,7 @@ internal static class Initialization
                 }
                 else
                 {
-                    await Require(scratch,"clone","--no-checkout","--no-local","--no-tags","--single-branch",
+                    await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags","--single-branch",
                         "--branch",branch,"--origin","upstream","--template=","--",publicIdentity,candidate);
                     if (await Read(candidate,"rev-parse","HEAD")!=publicHead)
                         throw new InitException("Upstream advanced during preview. Retry.");
@@ -146,11 +149,11 @@ internal static class Initialization
                 // Recheck local state and upstream after clone/scan, before any mutation.
                 await Preflight(root,gitDir);
                 if (await Read(root,"rev-parse","HEAD")!=p || await RequireBranch(root)!=branch ||
-                    Hash(File.ReadAllBytes(configPath))!=configHash || await Probe(root,publicIdentity,branch)!=publicHead ||
+                    Hash(File.ReadAllBytes(configPath))!=configHash || await Probe(scratch,publicIdentity,branch)!=publicHead ||
                     await Read(root,"rev-parse","--show-object-format")!=corporateFormat ||
                     (Path.IsPathFullyQualified(publicIdentity) && await Read(publicIdentity,"rev-parse","--show-object-format")!=publicFormat))
                     throw new InitException("Repository or upstream changed; rerun preview.");
-                await Apply(root,gitDir,config,candidate,publicIdentity,plan);
+                await Apply(root,gitDir,config,scratch,candidate,publicIdentity,plan);
                 Print(plan with { Applied=true, Message="Local public pair created; no refs pushed. Baseline integration and release remain disabled." },json);
                 return 0;
             }
@@ -200,22 +203,36 @@ internal static class Initialization
                 throw new InitException("Local remote must be bare.",3);
             return Path.TrimEndingDirectorySeparator(path);
         }
-        if(Uri.TryCreate(url,UriKind.Absolute,out var uri) && uri.Scheme=="https" &&
+        if(url.StartsWith("https://",StringComparison.OrdinalIgnoreCase) &&
+            !url.Contains('%') && !url.Contains('\\') && !url.Any(char.IsWhiteSpace) &&
+            Uri.TryCreate(url,UriKind.Absolute,out var uri) && uri.Scheme=="https" &&
             uri.UserInfo.Length==0 && uri.Query.Length==0 && uri.Fragment.Length==0 &&
-            !url.Contains('%') && uri.AbsolutePath.Length>1)
-            return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            uri.AbsolutePath.Length>1)
+        {
+            int pathStart=url.IndexOf('/',"https://".Length);
+            // Normalize only the authority. Refuse paths Uri would rewrite or escape.
+            if(pathStart>=0 && string.Equals(url[pathStart..],uri.AbsolutePath,StringComparison.Ordinal))
+                return uri.GetLeftPart(UriPartial.Authority)+url[pathStart..];
+        }
         throw new InitException("M1 supports absolute local bare paths or HTTPS URLs without embedded credentials.",3);
     }
     private static bool SamePath(string a,string b)=>string.Equals(a,b,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal);
-    private static bool RemoteEquals(string a,string b)
+    private static bool PossiblySameRemote(string a,string b)
     {
-        if(Path.IsPathFullyQualified(a)&&Path.IsPathFullyQualified(b)) return SamePath(a,b);
-        return string.Equals(a.EndsWith(".git",StringComparison.OrdinalIgnoreCase)?a[..^4]:a,
-            b.EndsWith(".git",StringComparison.OrdinalIgnoreCase)?b[..^4]:b,StringComparison.OrdinalIgnoreCase);
+        bool localA=Path.IsPathFullyQualified(a),localB=Path.IsPathFullyQualified(b);
+        if(localA||localB) return localA&&localB&&SamePath(a,b);
+        // Reject likely aliases conservatively, but never use this comparison as proof
+        // that two corporate fetch/push endpoints are the same repository.
+        static string AliasKey(string value)
+        {
+            value=value.TrimEnd('/');
+            return value.EndsWith(".git",StringComparison.OrdinalIgnoreCase)?value[..^4]:value;
+        }
+        return string.Equals(AliasKey(a),AliasKey(b),StringComparison.OrdinalIgnoreCase);
     }
-    private static async Task<string?> Probe(string root,string remote,string branch)
+    private static async Task<string?> Probe(string scratch,string remote,string branch)
     {
-        string refs=await Read(root,"ls-remote","--refs","--",remote);
+        string refs=Git.WithoutFinalLf(await RequirePublic(scratch,"ls-remote","--refs","--",remote));
         if(refs.Length==0) return null;
         var rows=refs.Split('\n',StringSplitOptions.RemoveEmptyEntries);
         foreach(var line in rows)
@@ -281,7 +298,7 @@ internal static class Initialization
             throw new InitException("Public object isolation failed.");
     }
 
-    private static async Task Apply(string root,string gitDir,byte[] old,string candidate,string url,Plan plan)
+    private static async Task Apply(string root,string gitDir,byte[] old,string scratch,string candidate,string url,Plan plan)
     {
         string config=Path.Combine(gitDir,"config"), target=Path.Combine(gitDir,"gitpublish"), lockPath=config+".lock";
         string stage=Path.Combine(gitDir,"gitpublish-stage-"+Guid.NewGuid().ToString("N"));
@@ -303,7 +320,7 @@ internal static class Initialization
             byte[] changed=File.ReadAllBytes(newConfig);
             File.Delete(newConfig);
             // Clone only the already verified public store, never corporate objects.
-            await Require(stage,"clone","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
+            await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
             await ValidateIsolation(paired);
@@ -366,6 +383,12 @@ internal static class Initialization
             foreach(string file in Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories))
                 File.SetAttributes(file,FileAttributes.Normal);
         Directory.Delete(path,true);
+    }
+    private static async Task<string> RequirePublic(string scratch,params string[] args)
+    {
+        var r=await Git.RunPublicAsync(scratch,args);
+        if(r.ExitCode!=0) throw new InitException("Isolated public Git operation failed; verify anonymous access and TLS trust.",7);
+        return r.Output;
     }
     private static async Task<string> Require(string dir,params string[] args)
     {

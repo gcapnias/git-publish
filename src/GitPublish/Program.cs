@@ -145,7 +145,15 @@ internal static class Git
         return branch.Length == 0 || branch.StartsWith('-') || branch.Any(char.IsControl) ? null : branch;
     }
 
-    public static async Task<Result> RunAsync(string directory, params string[] arguments)
+    public static Task<Result> RunAsync(string directory, params string[] arguments)
+        => RunCoreAsync(directory, null, arguments);
+
+    // All public transport uses a fresh, owned directory outside any checkout.
+    // No implicit repository, system/global configuration, credentials or redirects.
+    internal static Task<Result> RunPublicAsync(string scratch, params string[] arguments)
+        => RunCoreAsync(scratch, scratch, arguments);
+
+    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, string[] arguments)
     {
         var info = new ProcessStartInfo
         {
@@ -167,6 +175,44 @@ internal static class Git
         info.ArgumentList.Add("core.fsmonitor=false");
         info.ArgumentList.Add("-c");
         info.ArgumentList.Add("protocol.ext.allow=never");
+        if (publicScratch is not null)
+        {
+            string home = Path.Combine(publicScratch, "transport-home");
+            Directory.CreateDirectory(home);
+            // Disallow config discovery even if TMPDIR was set inside the corporate worktree.
+            info.Environment["GIT_CEILING_DIRECTORIES"] = Path.GetDirectoryName(publicScratch)!;
+            info.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            info.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(home, ".gitconfig");
+            info.Environment["HOME"] = home;
+            info.Environment["USERPROFILE"] = home;
+            info.Environment["XDG_CONFIG_HOME"] = home;
+            foreach (var key in info.Environment.Keys.Where(k =>
+                k.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("GCM_", StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("SSH_", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("NETRC", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("CURL_HOME", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("SSLKEYLOGFILE", StringComparison.OrdinalIgnoreCase)).ToArray())
+                info.Environment.Remove(key);
+            foreach (string setting in new[] { "credential.helper=", "http.extraHeader=", "http.proxy=",
+                "http.followRedirects=false", "http.sslVerify=true", "protocol.allow=never",
+                "protocol.https.allow=always", "protocol.file.allow=always" })
+            {
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add(setting);
+            }
+            // An explicit process-level CA bundle is a trust input, not a credential.
+            // Consult no corporate Git SSL options; verification remains mandatory.
+            if (info.Environment.TryGetValue("SSL_CERT_FILE", out string? ca) && !string.IsNullOrEmpty(ca))
+            {
+                if (!Path.IsPathFullyQualified(ca) || !File.Exists(ca))
+                    throw new ArgumentException("SSL_CERT_FILE must identify an absolute CA bundle path.");
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add("http.sslCAInfo=" + ca);
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add("http.schannelUseSSLCAInfo=true");
+            }
+        }
         foreach (string argument in arguments)
             info.ArgumentList.Add(argument);
 

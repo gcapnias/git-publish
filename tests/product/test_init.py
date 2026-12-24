@@ -1,8 +1,12 @@
 """M1 disposable local initialization tests. No network or real repository mutation."""
+import functools
+import http.server
 import json
 import os
 import shutil
 import subprocess
+import ssl
+import threading
 from pathlib import Path
 import tempfile
 from test_cli import ROOT, PROJECT, run, cli, doctor_json
@@ -382,6 +386,129 @@ def bom_metadata_regressions(root):
     assert metadata_snapshot(corp,private,public)==before
     print("Exact BOM metadata, branch identity and blob decoding: PASS",flush=True)
 
+def url_identity_regressions(root):
+    corp,private,public=fixture(root,"empty")
+    fetch="https://example.invalid/team/Private.git"
+    git(corp,"remote","set-url","origin",fetch)
+    for push in ("https://example.invalid/team/private.git",
+                 "https://example.invalid/team/Private",
+                 fetch+"/"):
+        git(corp,"remote","set-url","--push","origin",push)
+        before=metadata_snapshot(corp,private,public)
+        for args in (("--dry-run",),("--approve","invalid")):
+            result=invoke(corp,public,*args,code=3)
+            assert "fetch/push destinations differ" in result["error"],result
+            assert metadata_snapshot(corp,private,public)==before
+    git(corp,"remote","set-url","--push","origin",fetch)
+    for alias in ("https://example.invalid/team/private.git",
+                  "https://example.invalid/team/Private",
+                  fetch+"/"):
+        before=metadata_snapshot(corp,private,public)
+        result=invoke(corp,alias,"--dry-run",code=3)
+        assert "destinations must differ" in result["error"],result
+        assert metadata_snapshot(corp,private,public)==before
+    # Authority is case-insensitive; preserve the exact path and do not contact origin.
+    git(corp,"remote","set-url","--push","origin","https://EXAMPLE.INVALID/team/Private.git")
+    assert invoke(corp,public,"--dry-run")["canApply"]
+    for ambiguous in ("https://example.invalid/team/../Private.git",
+                      "https://example.invalid/team/Private%2egit",
+                      "https://example.invalid/team/Private.git?x=1"):
+        git(corp,"remote","set-url","origin",ambiguous)
+        git(corp,"remote","set-url","--push","origin",ambiguous)
+        before=metadata_snapshot(corp,private,public)
+        assert invoke(corp,public,"--dry-run",code=3)["error"]
+        assert metadata_snapshot(corp,private,public)==before
+    print("Exact HTTPS fetch/push and conservative alias rejection: PASS",flush=True)
+
+def find_openssl():
+    executable=shutil.which("openssl")
+    if executable: return executable
+    # Git for Windows ships openssl even when usr/bin is not on PATH.
+    if os.name=="nt":
+        git_root=Path(git(ROOT,"--exec-path")).parents[2]
+        for candidate in (git_root/"usr/bin/openssl.exe",git_root/"mingw64/bin/openssl.exe"):
+            if candidate.is_file(): return str(candidate)
+    raise AssertionError("OpenSSL is required for the disposable HTTPS transport regression")
+
+def transport_isolation_regression(root):
+    root.mkdir()
+    corp,private,public=fixture(root/"repos","empty")
+    git(public,"update-server-info")
+    cert=root/"test-ca.pem"; key=root/"test-key.pem"
+    subprocess.run([find_openssl(),"req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+                    "-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1",
+                    "-keyout",str(key),"-out",str(cert)],capture_output=True,check=True)
+    records=[]
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            records.append((self.path,self.headers.get_all("Authorization"),
+                            self.headers.get_all("Cookie"),self.headers.get_all("Proxy-Authorization")))
+            if self.path.startswith("/denied.git/"):
+                self.send_response(401)
+                self.send_header("WWW-Authenticate",'Basic realm="synthetic"')
+                self.end_headers(); return
+            if self.path.startswith("/redirect.git/"):
+                self.send_response(302)
+                self.send_header("Location","/public.git/info/refs")
+                self.end_headers(); return
+            super().do_GET()
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Handler,directory=str(root/"repos")))
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert,key)
+    server.socket=context.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        base=f"https://127.0.0.1:{server.server_port}"
+        remote=base+"/public.git"
+        # Deliberately plant synthetic credentials in both repository-local and global config.
+        git(corp,"config","http.extraHeader","Authorization: Basic PRIVATE_LOCAL_TEST_ONLY")
+        home=root/"corporate-home";home.mkdir()
+        git(root,"config","--file",str(home/".gitconfig"),"http.extraHeader","Authorization: Basic PRIVATE_GLOBAL_TEST_ONLY")
+        git(root,"config","--file",str(home/".gitconfig"),"credential.helper",
+            "!f() { echo username=synthetic; echo password=synthetic; }; f")
+        for name in (".netrc","_netrc"):
+            (home/name).write_text("machine 127.0.0.1 login synthetic password synthetic\n",encoding="utf-8")
+        env=os.environ.copy()
+        env["DOTNET_CLI_HOME"]=env.get("DOTNET_CLI_HOME") or str(Path.home())
+        env["DOTNET_NOLOGO"]="1"
+        env["HOME"]=str(home);env["USERPROFILE"]=str(home);env["XDG_CONFIG_HOME"]=str(home)
+        env["SSL_CERT_FILE"]=str(cert)
+        env["NO_PROXY"]="127.0.0.1"
+        # Native Git control: the underlying HTTPS transport truly inherits the header.
+        native=dict(env,GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL=str(home/".gitconfig"))
+        subprocess.run(["git","-c","http.sslCAInfo="+str(cert),"-c","http.schannelUseSSLCAInfo=true",
+                        "-C",str(corp),"ls-remote","--refs","--",remote],env=native,capture_output=True,check=True,timeout=30)
+        assert any("Basic PRIVATE_LOCAL_TEST_ONLY" in (r[1] or []) for r in records),records
+        records.clear()
+        before=metadata_snapshot(corp,private,public)
+        # With no supplied CA, TLS verification must fail before any HTTP request.
+        untrusted=env.copy();untrusted.pop("SSL_CERT_FILE",None)
+        assert invoke(corp,remote,"--dry-run",code=7,env=untrusted)["error"]
+        assert not records and metadata_snapshot(corp,private,public)==before
+        def check_records(minimum):
+            probes=[r for r in records if r[0].startswith("/public.git/info/refs")]
+            assert len(probes)>=minimum,records
+            assert all(not any(r[1:]) for r in records),records
+            records.clear()
+        preview=invoke(corp,remote,"--dry-run",env=env)
+        assert preview["canApply"] and metadata_snapshot(corp,private,public)==before
+        check_records(2)  # initial ls-remote and clone
+        applied=invoke(corp,remote,"--approve",preview["planId"],env=env)
+        assert applied["applied"]
+        check_records(3)  # preview probe, clone and approval recheck
+        assert init_json(cli("init","--repo",str(corp),"--rollback","--json",env=env))["rolledBack"]
+        assert metadata_snapshot(corp,private,public)[:-1]==before[:-1]
+        for endpoint in ("/denied.git","/redirect.git"):
+            before=metadata_snapshot(corp,private,public)
+            result=invoke(corp,base+endpoint,"--dry-run",code=7,env=env)
+            assert result["error"] and metadata_snapshot(corp,private,public)==before
+            assert records and all(r[0].startswith(endpoint+"/") and not any(r[1:]) for r in records),records
+            records.clear()
+        print("Isolated HTTPS preview/approval/clone, no credentials or redirects, mandatory TLS: PASS",flush=True)
+    finally:
+        server.shutdown();server.server_close();thread.join(timeout=5)
+
 def main():
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
@@ -416,5 +543,7 @@ def main():
         path_whitespace_regression(root/"path-whitespace")
         branch_identity_regressions(root/"branch-identity")
         bom_metadata_regressions(root/"bom-metadata")
+        url_identity_regressions(root/"url-identity")
+        transport_isolation_regression(root/"transport-isolation")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()
