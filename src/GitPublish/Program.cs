@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.2";
+    internal const string Version = "0.1.0-alpha.3";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -18,6 +18,12 @@ internal static class Cli
                git publish init --upstream <url> --dry-run [--repo <directory>] [--json]
                git publish init --upstream <url> --approve <plan-id> [--repo <directory>] [--json]
                git publish init --rollback [--repo <directory>] [--json]
+        hooks   Install or uninstall managed commit/push hooks.
+               git publish hooks install|uninstall [--repo <directory>]
+        verify  Check new corporate commits; --repair marks missing private notes.
+               git publish verify [--repair] [--repo <directory>] [--json]
+        notes   Fetch private notes or fast-forward the local note ref.
+               git publish notes fetch|merge [--repo <directory>]
         Synchronization and publication are not implemented yet.
         """;
 
@@ -34,6 +40,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
+        if (args[0] is "verify" or "hooks" or "hook" or "notes") return await CommitSafety.RunAsync(args);
         if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
@@ -157,14 +164,18 @@ internal static class Git
     }
 
     public static Task<Result> RunAsync(string directory, params string[] arguments)
-        => RunCoreAsync(directory, null, arguments);
+        => RunCoreAsync(directory, null, false, arguments);
+
+    // Only the native pre-commit index inspection may inherit Git's alternate index.
+    internal static Task<Result> RunIndexAsync(string directory, params string[] arguments)
+        => RunCoreAsync(directory, null, true, arguments);
 
     // All public transport uses a fresh, owned directory outside any checkout.
     // No implicit repository, system/global configuration, credentials or redirects.
     internal static Task<Result> RunPublicAsync(string scratch, params string[] arguments)
-        => RunCoreAsync(scratch, scratch, arguments);
+        => RunCoreAsync(scratch, scratch, false, arguments);
 
-    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, string[] arguments)
+    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, bool hookIndex, string[] arguments)
     {
         var info = new ProcessStartInfo
         {
@@ -180,6 +191,8 @@ internal static class Git
         // Do not allow inherited repository overrides to inspect a different checkout.
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             info.Environment.Remove(key);
+        if (hookIndex && Environment.GetEnvironmentVariable("GIT_INDEX_FILE") is string index)
+            info.Environment["GIT_INDEX_FILE"] = index;
         // Validation must use committed objects, never repository-local replacement bytes.
         info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";

@@ -5,11 +5,11 @@ using System.Text.Json;
 internal static class Initialization
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
-    private sealed record Entry(string Mode, string Oid);
+    internal sealed record Entry(string Mode, string Oid);
     private sealed record Plan(string PlanId, string Branch, string PrivateHead, string? PublicHead,
         string PolicyFingerprint, string ObjectFormat, int EligibleFiles, int ProtectedFiles, int Differences, string Disposition,
         bool CanApply, bool Applied, string? Message);
-    private sealed record State(string PlanId, string OriginalHash, string ConfiguredHash, string Branch,
+    internal sealed record State(string PlanId, string OriginalHash, string ConfiguredHash, string Branch,
         string PrivateHead, string? PublicHead, string PolicyFingerprint, string Disposition);
 
     public static async Task<int> RunAsync(string[] args)
@@ -214,7 +214,7 @@ internal static class Initialization
             throw new InitException("Existing branch push remote requires review.",3);
     }
 
-    private static async Task<string> NormalizeRemote(string root,string url)
+    internal static async Task<string> NormalizeRemote(string root,string url)
     {
         if (url.Any(char.IsControl)||url!=url.Trim()) throw new InitException("Invalid remote address.",3);
         // Reject UNC and device namespaces lexically, without touching the share.
@@ -283,7 +283,7 @@ internal static class Initialization
         }
         throw new InitException("Public repository has refs but no matching branch.");
     }
-    private static async Task<Dictionary<string,Entry>> Tree(string root,string commit)
+    internal static async Task<Dictionary<string,Entry>> Tree(string root,string commit)
     {
         var result=new Dictionary<string,Entry>(StringComparer.Ordinal);
         var folded=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -309,7 +309,7 @@ internal static class Initialization
         }
         return result;
     }
-    private static async Task<string> Blob(string repo,string oid)
+    internal static async Task<string> Blob(string repo,string oid,bool stripBom=true)
     {
         if(!long.TryParse(await Read(repo,"cat-file","-s",oid),out long size)||size>4*1024*1024)
             throw new InitException("M1 blob scan limit exceeded.",3);
@@ -317,15 +317,15 @@ internal static class Initialization
         {
             string value=await Require(repo,"cat-file","blob",oid);
             // An optional leading UTF-8 BOM is a text-file convention, not a Git metadata convention.
-            return value.StartsWith('\uFEFF')?value[1..]:value;
+            return stripBom&&value.StartsWith('\uFEFF')?value[1..]:value;
         }
         catch(DecoderFallbackException) { throw new InitException("Unsupported non-UTF-8 Git blob.",3); }
     }
-    private static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated)
+    internal static async Task ValidateBlob(string repo,Entry e,HashSet<string> validated)
     {
         if(validated.Contains(e.Oid)) return;
         string value=await Blob(repo,e.Oid);
-        if(value.Contains('\0')||value.StartsWith("version https://git-lfs.github.com/spec/v1")||value.Contains("PRIVATE_SENTINEL"))
+        if(value.Contains('\0')||value.StartsWith("version https://git-lfs.github.com/spec/v1")||value.Contains("PRIVATE_SENTINEL")||System.Text.RegularExpressions.Regex.IsMatch(value,@"-----BEGIN [A-Z ]*PRIVATE KEY-----"))
             throw new InitException("Unsupported or suspicious eligible content.",3);
         // Cache only successful validation and only for this repository/operation.
         validated.Add(e.Oid);
@@ -350,7 +350,7 @@ internal static class Initialization
             throw new InitException("Temporary directory must be outside any Git repository. Set TMPDIR or TMP/TEMP to a safe location.");
     }
 
-    private static async Task ValidateIsolation(string candidate)
+    internal static async Task ValidateIsolation(string candidate)
     {
         string gitDir=Path.Combine(candidate,".git");
         if(!Directory.Exists(gitDir)||File.Exists(Path.Combine(gitDir,"objects","info","alternates"))||
@@ -429,6 +429,7 @@ internal static class Initialization
         string target=Path.Combine(gitDir,"gitpublish"), config=Path.Combine(gitDir,"config");
         if(!Directory.Exists(target)||(File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)
             throw new InitException("No managed initialization to roll back.");
+        if (CommitSafety.HasManagedHooks(gitDir)) throw new InitException("Uninstall managed hooks before rollback.");
         State s=JsonSerializer.Deserialize<State>(File.ReadAllText(Path.Combine(target,"state.json")),JsonOptions)
             ?? throw new InitException("Invalid initialization state.");
         byte[] old=File.ReadAllBytes(Path.Combine(target,"config.original"));
@@ -480,7 +481,7 @@ internal static class Initialization
             : "Isolated public Git operation failed; verify anonymous access and TLS trust.",7);
         return r.Output;
     }
-    private static async Task<string> Require(string dir,params string[] args)
+    internal static async Task<string> Require(string dir,params string[] args)
     {
         var r=await Git.RunAsync(dir,args);
         if(r.ExitCode!=0) throw new InitException("Git operation failed; verify access and repository state.",7);
@@ -488,14 +489,14 @@ internal static class Initialization
     }
     private static async Task<string> RequireBranch(string dir)=>
         await Git.ReadBranchAsync(dir)??throw new InitException("Unsupported or detached branch.");
-    private static async Task<string> Read(string dir,params string[] args)=>Git.WithoutFinalLf(await Require(dir,args));
-    private static async Task<string> ReadSingle(string dir,params string[] args)
+    internal static async Task<string> Read(string dir,params string[] args)=>Git.WithoutFinalLf(await Require(dir,args));
+    internal static async Task<string> ReadSingle(string dir,params string[] args)
     {
         string s=await Read(dir,args);
         if(s.Length==0||s.Contains('\n')||s.Contains('\r')) throw new InitException("Multiple or invalid remote addresses.",3);
         return s;
     }
-    private static string Hash(byte[] value)=>Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
+    internal static string Hash(byte[] value)=>Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
     private static void Print<T>(T data,bool json)
     {
         if(json)
