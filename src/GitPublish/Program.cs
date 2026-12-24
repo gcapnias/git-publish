@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.1";
+    internal const string Version = "0.1.0-alpha.2";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -13,7 +14,11 @@ internal static class Cli
                git publish doctor [--repo <directory>] [--json]
 
         doctor  Read-only local Git and repository diagnostics.
-        Initialization, synchronization and publication are not implemented yet.
+        init    Preview or explicitly approve a local repository pairing.
+               git publish init --upstream <url> --dry-run [--repo <directory>] [--json]
+               git publish init --upstream <url> --approve <plan-id> [--repo <directory>] [--json]
+               git publish init --rollback [--repo <directory>] [--json]
+        Synchronization and publication are not implemented yet.
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -29,6 +34,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
+        if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
             Console.Error.WriteLine("Unknown or not-yet-implemented command. Use --help.");
@@ -62,6 +68,14 @@ internal static class Cli
         try
         {
             result = await InspectAsync(Path.GetFullPath(directory));
+        }
+        catch (GitTerminationException ex)
+        {
+            result = new(false, null, false, false, false, null, ex.Message);
+        }
+        catch (GitResourceLimitException ex)
+        {
+            result = new(false, null, false, false, false, null, ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -97,17 +111,16 @@ internal static class Cli
             return new(false, null, false, false, false, null, "Git executable is unavailable or failed.");
 
         var inside = await Git.RunAsync(directory, "rev-parse", "--is-inside-work-tree");
-        if (inside.ExitCode != 0 || inside.Output.Trim() != "true")
-            return new(false, version.Output.Trim(), false, false, false, null, "Not a Git working repository.");
+        if (inside.ExitCode != 0 || Git.WithoutFinalLf(inside.Output) != "true")
+            return new(false, Git.WithoutFinalLf(version.Output), false, false, false, null, "Not a Git working repository.");
 
         var remotes = await Git.RunAsync(directory, "remote");
-        var branch = await Git.RunAsync(directory, "symbolic-ref", "--quiet", "--short", "HEAD");
-        var names = remotes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? branchName = await Git.ReadBranchAsync(directory);
+        var names = remotes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         bool origin = remotes.ExitCode == 0 && names.Contains("origin", StringComparer.Ordinal);
         bool upstream = remotes.ExitCode == 0 && names.Contains("upstream", StringComparer.Ordinal);
-        string? branchName = branch.ExitCode == 0 ? branch.Output.Trim() : null;
         bool ok = origin && !string.IsNullOrEmpty(branchName);
-        return new(ok, version.Output.Trim(), true, origin, upstream, branchName,
+        return new(ok, Git.WithoutFinalLf(version.Output), true, origin, upstream, branchName,
             ok ? "Basic local prerequisites present. This does not certify publication safety or remote identity."
                : "Missing origin or checked-out branch. Review before initialization.");
     }
@@ -124,8 +137,34 @@ internal sealed record DoctorResult(
 internal static class Git
 {
     internal sealed record Result(int ExitCode, string Output);
+    // Byte limits, not decoded character limits. stderr is never retained.
+    internal const int StdoutLimit = 8_000_000;
+    private const int StderrLimit = 1024 * 1024;
 
-    public static async Task<Result> RunAsync(string directory, params string[] arguments)
+    // Git writes LF-terminated records. Preserve all characters belonging to the data.
+    internal static string WithoutFinalLf(string output) => output.EndsWith('\n') ? output[..^1] : output;
+
+    internal static async Task<string?> ReadBranchAsync(string directory)
+    {
+        const string prefix = "refs/heads/";
+        var result = await RunAsync(directory, "symbolic-ref", "--quiet", "HEAD");
+        if (result.ExitCode != 0) return null;
+        string reference = WithoutFinalLf(result.Output);
+        // --short is ambiguous when a tag and branch share a name.
+        if (!reference.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        string branch = reference[prefix.Length..];
+        return branch.Length == 0 || branch.StartsWith('-') || branch.Any(char.IsControl) ? null : branch;
+    }
+
+    public static Task<Result> RunAsync(string directory, params string[] arguments)
+        => RunCoreAsync(directory, null, arguments);
+
+    // All public transport uses a fresh, owned directory outside any checkout.
+    // No implicit repository, system/global configuration, credentials or redirects.
+    internal static Task<Result> RunPublicAsync(string scratch, params string[] arguments)
+        => RunCoreAsync(scratch, scratch, arguments);
+
+    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, string[] arguments)
     {
         var info = new ProcessStartInfo
         {
@@ -134,40 +173,63 @@ internal static class Git
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false, true),
+            StandardErrorEncoding = Encoding.UTF8
         };
         // Do not allow inherited repository overrides to inspect a different checkout.
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             info.Environment.Remove(key);
+        // Validation must use committed objects, never repository-local replacement bytes.
+        info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("core.fsmonitor=false");
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("protocol.ext.allow=never");
+        if (publicScratch is not null)
+        {
+            string home = Path.Combine(publicScratch, "transport-home");
+            Directory.CreateDirectory(home);
+            // Disallow config discovery even if TMPDIR was set inside the corporate worktree.
+            info.Environment["GIT_CEILING_DIRECTORIES"] = Path.GetDirectoryName(publicScratch)!;
+            info.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            info.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(home, ".gitconfig");
+            info.Environment["HOME"] = home;
+            info.Environment["USERPROFILE"] = home;
+            info.Environment["XDG_CONFIG_HOME"] = home;
+            foreach (var key in info.Environment.Keys.Where(k =>
+                k.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("GCM_", StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("SSH_", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("NETRC", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("CURL_HOME", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("SSLKEYLOGFILE", StringComparison.OrdinalIgnoreCase)).ToArray())
+                info.Environment.Remove(key);
+            foreach (string setting in new[] { "credential.helper=", "http.extraHeader=", "http.proxy=",
+                "http.followRedirects=false", "http.sslVerify=true", "protocol.allow=never",
+                "protocol.https.allow=always", "protocol.file.allow=always" })
+            {
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add(setting);
+            }
+            // An explicit process-level CA bundle is a trust input, not a credential.
+            // Consult no corporate Git SSL options; verification remains mandatory.
+            if (info.Environment.TryGetValue("SSL_CERT_FILE", out string? ca) && !string.IsNullOrEmpty(ca))
+            {
+                if (!Path.IsPathFullyQualified(ca) || !File.Exists(ca))
+                    throw new ArgumentException("SSL_CERT_FILE must identify an absolute CA bundle path.");
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add("http.sslCAInfo=" + ca);
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add("http.schannelUseSSLCAInfo=true");
+            }
+        }
         foreach (string argument in arguments)
             info.ArgumentList.Add(argument);
 
-        using var process = new Process { StartInfo = info };
-        try
-        {
-            if (!process.Start()) return new(1, "");
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return new(1, "");
-        }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = process.StandardError.ReadToEndAsync();
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-            await stderr; // Drain, but do not echo raw Git messages that may contain credentials.
-            return new(process.ExitCode, await stdout);
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-            return new(1, "");
-        }
+        var result = await GitProcess.RunAsync(info, TimeSpan.FromSeconds(90), StdoutLimit, StderrLimit);
+        return new(result.ExitCode, result.Output);
     }
 }
