@@ -636,10 +636,13 @@ def output_limit_regressions(root):
     native=subprocess.check_output(["git","ls-tree","-r","-z","--full-tree",tip],cwd=public)
     assert len(native)>8_000_000
     before=metadata_snapshot(corp,private,public)
+    safe=root/"stdout-scratch";safe.mkdir()
+    scratch_env=dict(os.environ,TMPDIR=str(safe),TMP=str(safe),TEMP=str(safe))
     for args in (("--dry-run",),("--approve",plan["planId"])):
-        result=invoke(corp,public,*args,code=4)
+        result=invoke(corp,public,*args,code=4,env=scratch_env)
         assert "stdout output limit" in result["error"].lower() and not result["applied"],result
         assert metadata_snapshot(corp,private,public)==before
+        assert not list(safe.glob("gitpublish-init-*")),list(safe.iterdir())
     corp,private,public=fixture(root/"stderr","shared")
     plan=invoke(corp,public,"--dry-run")
     home=root/"stderr-home";home.mkdir()
@@ -664,7 +667,51 @@ def output_limit_regressions(root):
     assert metadata_snapshot(corp,private,public)==before
     print("Git stdout and stderr byte limits, structured refusal without mutation: PASS",flush=True)
 
+def network_path_regressions(root):
+    corp,private,public=fixture(root,"empty")
+    plan=invoke(corp,public,"--dry-run")
+    # Use only loopback names, never a real external SMB host. These strings
+    # must be rejected lexically, with the specific error, before any probe.
+    paths=(r"\\127.0.0.1\gitpublish-no-share\public.git",
+           "//127.0.0.1/gitpublish-no-share/public.git",
+           r"\\?\UNC\127.0.0.1\gitpublish-no-share\public.git",
+           r"\\.\UNC\127.0.0.1\gitpublish-no-share\public.git",
+           r"\\?\C:\gitpublish-no-repo.git",
+           r"\\.\C:\gitpublish-no-repo.git",
+           r"/\127.0.0.1\gitpublish-no-share\public.git")
+    before=metadata_snapshot(corp,private,public)
+    for endpoint in paths:
+        for args in (("--dry-run",),("--approve",plan["planId"])):
+            result=invoke(corp,endpoint,*args,code=3)
+            assert "network and device remote paths" in result["error"].lower() and not result["applied"],result
+            assert metadata_snapshot(corp,private,public)==before
+    print("Network and device remote paths refused before probes: PASS",flush=True)
+
+def replacement_ref_regressions(root):
+    corp,private,public=fixture(root,"empty")
+    plan=invoke(corp,public,"--dry-run")
+    (corp/"product.txt").write_bytes(b"PRIVATE_SENTINEL synthetic\n")
+    commit(corp,"Prohibited committed content")
+    oid=git(corp,"rev-parse","HEAD:product.txt")
+    replacement=subprocess.check_output(["git","hash-object","-w","--stdin"],cwd=corp,
+                                        input=b"benign synthetic\n").decode().strip()
+    git(corp,"replace",oid,replacement)
+    assert git(corp,"cat-file","blob",oid)=="benign synthetic"
+    assert git(corp,"--no-replace-objects","cat-file","blob",oid)=="PRIVATE_SENTINEL synthetic"
+    before=metadata_snapshot(corp,private,public)
+    for args in (("--dry-run",),("--approve",plan["planId"])):
+        result=invoke(corp,public,*args,code=3)
+        assert "replacement refs" in result["error"].lower() and not result["applied"],result
+        assert metadata_snapshot(corp,private,public)==before
+    git(corp,"replace","-d",oid)
+    before=metadata_snapshot(corp,private,public)
+    result=invoke(corp,public,"--dry-run",code=3)
+    assert "suspicious eligible content" in result["error"].lower() and not result["applied"],result
+    assert metadata_snapshot(corp,private,public)==before
+    print("Replacement refs cannot hide prohibited committed content: PASS",flush=True)
+
 def main():
+    print(run(["dotnet","run","--project",str(ROOT/"tests/product/process/GitPublish.ProcessTests.csproj")]),flush=True)
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
                  ("--json","--approve","-h"),("--json","--rollback","--dry-run")):
@@ -704,5 +751,7 @@ def main():
         scratch_root_regressions(root/"scratch-root")
         history_limit_regressions(root/"history-limit")
         output_limit_regressions(root/"output-limit")
+        network_path_regressions(root/"network-path")
+        replacement_ref_regressions(root/"replacement-refs")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()

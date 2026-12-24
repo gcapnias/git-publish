@@ -59,7 +59,8 @@ internal static class Initialization
                 return 0;
             }
             string destination=Path.Combine(gitDir,"gitpublish");
-            if (Directory.Exists(destination) || File.Exists(destination))
+            if (Directory.Exists(destination) || File.Exists(destination) ||
+                Directory.EnumerateDirectories(gitDir,"gitpublish-stage-*").Any())
                 throw new InitException("Existing or interrupted initialization: review or use init --rollback.");
             string configPath=Path.Combine(gitDir,"config");
             byte[] config=File.ReadAllBytes(configPath);
@@ -85,6 +86,7 @@ internal static class Initialization
             foreach (var pair in eligible) await ValidateBlob(root,pair.Value,privateBlobs);
             string corporateFormat=await Read(root,"rev-parse","--show-object-format");
             var scratch=Directory.CreateTempSubdirectory("gitpublish-init-").FullName;
+            bool retainScratch=false;
             try
             {
                 // Refuse to contact the upstream if Git discovers any parent repository.
@@ -145,6 +147,7 @@ internal static class Initialization
                     allowed?"Preview only; pairing does not publish or establish a trusted release baseline.":"Different product trees require reviewed reconciliation.");
                 if (approval is null)
                 {
+                    DeleteOwned(scratch);
                     Print(plan,json);
                     return allowed?0:4;
                 }
@@ -161,7 +164,18 @@ internal static class Initialization
                 Print(plan with { Applied=true, Message="Local public pair created; no refs pushed. Baseline integration and release remain disabled." },json);
                 return 0;
             }
-            finally { DeleteOwned(scratch); }
+            catch(GitTerminationException) { retainScratch=true; throw; }
+            catch(GitResourceLimitException ex)
+            {
+                try { DeleteOwned(scratch); }
+                catch(Exception cleanup) when(cleanup is IOException or UnauthorizedAccessException)
+                {
+                    retainScratch=true;
+                    throw new GitResourceLimitException(ex.Message+" Owned scratch cleanup incomplete; review private metadata.");
+                }
+                throw;
+            }
+            finally { if(!retainScratch) DeleteOwned(scratch); }
         }
         catch(InitException ex)
         {
@@ -169,6 +183,8 @@ internal static class Initialization
             else Print(new { applied=false, error=ex.Message },json);
             return ex.ExitCode;
         }
+        catch(GitTerminationException ex)
+        { Print(new { applied=false, error=ex.Message },json); return 4; }
         catch(GitResourceLimitException ex)
         { Print(new { applied=false, error=ex.Message },json); return 4; }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException)
@@ -182,6 +198,8 @@ internal static class Initialization
         foreach(string marker in new[]{"MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"})
             if(File.Exists(Path.Combine(gitDir,marker))||Directory.Exists(Path.Combine(gitDir,marker)))
                 throw new InitException("Git operation is in progress.");
+        if((await Read(root,"for-each-ref","--format=%(refname)","refs/replace/")).Length!=0)
+            throw new InitException("Corporate replacement refs are unsupported; review before initialization.",3);
         var remotes=(await Read(root,"remote")).Split('\n',StringSplitOptions.RemoveEmptyEntries);
         if (!remotes.Contains("origin")||remotes.Contains("upstream"))
             throw new InitException("Expected private origin and no pre-existing upstream.",3);
@@ -199,12 +217,29 @@ internal static class Initialization
     private static async Task<string> NormalizeRemote(string root,string url)
     {
         if (url.Any(char.IsControl)||url!=url.Trim()) throw new InitException("Invalid remote address.",3);
+        // Reject UNC and device namespaces lexically, without touching the share.
+        if(url.StartsWith("//",StringComparison.Ordinal) || url.StartsWith("\\",StringComparison.Ordinal) ||
+            url.StartsWith("/\\",StringComparison.Ordinal))
+            throw new InitException("Network and device remote paths are unsupported; use a local drive or HTTPS.",3);
         if(Path.IsPathFullyQualified(url))
         {
             string path=Path.GetFullPath(url);
-            for(DirectoryInfo? d=new(path);d is not null;d=d.Parent)
-                if(!d.Exists || (d.Attributes&FileAttributes.ReparsePoint)!=0)
+            if(OperatingSystem.IsWindows() &&
+                (path.Length<3 || !char.IsAsciiLetter(path[0]) || path[1]!=':' || path[2]!=Path.DirectorySeparatorChar ||
+                 new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)))
+                throw new InitException("Network and device remote paths are unsupported; use a local drive or HTTPS.",3);
+            // Inspect ancestors before descendants so a junction cannot redirect the probe to a share.
+            var ancestors=new Stack<DirectoryInfo>();
+            for(DirectoryInfo? d=new(path);d is not null;d=d.Parent) ancestors.Push(d);
+            foreach(var d in ancestors)
+            {
+                FileAttributes attributes;
+                try { attributes=File.GetAttributes(d.FullName); }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                { throw new InitException("Remote must be an existing absolute local bare repository without links.",3); }
+                if((attributes&FileAttributes.ReparsePoint)!=0 || (attributes&FileAttributes.Directory)==0)
                     throw new InitException("Remote must be an existing absolute local bare repository without links.",3);
+            }
             if(await Read(path,"rev-parse","--is-bare-repository")!="true")
                 throw new InitException("Local remote must be bare.",3);
             return Path.TrimEndingDirectorySeparator(path);
@@ -333,7 +368,7 @@ internal static class Initialization
         string stage=Path.Combine(gitDir,"gitpublish-stage-"+Guid.NewGuid().ToString("N"));
         // Exclusive Git config lock; stage and retain only our own private data.
         using var locked=new FileStream(lockPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        bool ownsLock=true;
+        bool ownsLock=true, retainStage=false;
         try
         {
             if(Hash(File.ReadAllBytes(config))!=Hash(old)||Directory.Exists(target)) throw new InitException("Local config changed.");
@@ -363,17 +398,30 @@ internal static class Initialization
                 throw new InitException("Paired public tip changed.");
             File.WriteAllText(Path.Combine(stage,"state.json"),JsonSerializer.Serialize(new State(plan.PlanId,Hash(old),Hash(changed),plan.Branch,
                 plan.PrivateHead,plan.PublicHead,plan.PolicyFingerprint,plan.Disposition),JsonOptions));
+            // Scratch is no longer needed. Refuse before installing the pair if cleanup fails.
+            DeleteOwned(scratch);
             // Metadata installed first: a crash before config replacement is detectable and rollbackable.
             Directory.Move(stage,target);
             if(!OperatingSystem.IsWindows()) File.SetUnixFileMode(lockPath,File.GetUnixFileMode(config));
             locked.Write(changed); locked.Flush(true); locked.Dispose();
             File.Move(lockPath,config,true); ownsLock=false;
         }
+        catch(GitTerminationException) { retainStage=true; throw; }
+        catch(GitResourceLimitException ex)
+        {
+            try { DeleteOwned(stage); }
+            catch(Exception cleanup) when(cleanup is IOException or UnauthorizedAccessException)
+            {
+                retainStage=true;
+                throw new GitResourceLimitException(ex.Message+" Owned staging cleanup incomplete; review private metadata.");
+            }
+            throw;
+        }
         finally
         {
             locked.Dispose();
             if(ownsLock && File.Exists(lockPath)) File.Delete(lockPath);
-            if(Directory.Exists(stage)) DeleteOwned(stage);
+            if(!retainStage && Directory.Exists(stage)) DeleteOwned(stage);
         }
     }
     private static void Rollback(string root,string gitDir)
@@ -406,12 +454,23 @@ internal static class Initialization
     }
     private static void DeleteOwned(string path)
     {
-        if(!Directory.Exists(path)) return;
-        // Git pack files are read-only on Windows. The directory is exclusively ours.
-        if(OperatingSystem.IsWindows())
-            foreach(string file in Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories))
-                File.SetAttributes(file,FileAttributes.Normal);
-        Directory.Delete(path,true);
+        for(int attempt=0;;attempt++)
+        {
+            if(!Directory.Exists(path)) return;
+            try
+            {
+                // Git pack files are read-only on Windows. Retry only owned paths,
+                // after confirmed Git shutdown, for transient sharing violations.
+                if(OperatingSystem.IsWindows())
+                    foreach(string file in Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories))
+                        File.SetAttributes(file,FileAttributes.Normal);
+                Directory.Delete(path,true);
+                return;
+            }
+            catch(Exception ex) when(OperatingSystem.IsWindows() && attempt<5 &&
+                (ex is IOException or UnauthorizedAccessException))
+            { Thread.Sleep(200*(attempt+1)); }
+        }
     }
     private static async Task<string> RequirePublic(string scratch,params string[] args)
     {
