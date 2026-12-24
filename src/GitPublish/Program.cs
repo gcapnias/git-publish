@@ -115,7 +115,11 @@ internal static class Cli
 
 internal sealed record DoctorResult(
     bool PrerequisitesMet, string? GitVersion, bool WorkingRepository,
-    bool OriginPresent, bool UpstreamPresent, string? Branch, string Message);
+    bool OriginPresent, bool UpstreamPresent, string? Branch, string Message)
+{
+    // JSON contract version is independent of the CLI/package version.
+    public int SchemaVersion => 1;
+}
 
 internal static class Git
 {

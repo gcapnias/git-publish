@@ -58,6 +58,8 @@ Ordinary development is native Git. Keep private-only and public-only modificati
 
 Proposed exit code contract: 0 success, 2 usage, 3 configuration/identity/policy error, 4 blocked prerequisites or unsafe state, 5 conflict, 6 interrupted/recovery required, 7 Git/network failure, 8 user declined. JSON output must be versioned and not reveal credentials or protected bytes. Current doctor uses 0/2/4 only.
 
+The M0 `doctor --json` contract uses the integer `schemaVersion` field, initially `1`, in every structured result (exit codes 0 and 4). Usage errors (exit code 2) remain stderr-only. Schema versions are independent of binary/package versions: consumers must check the version and tolerate additive compatible fields; incompatible changes to existing field types, names, or meanings require a new version.
+
 ## 4. Initialization
 
 Preflight is read-only against the corporate checkout; remote probing must not advertise private refs to upstream. Validate Git version, branch, remote fetch/push identities, existing hooks/refspecs, worktree ownership, config and permissions. Reject ambiguous URLs, multiple push URLs, same destinations, dirty/unfinished operations, duplicate or conflicting initialization. Do not silently rewrite remotes or hooks.
