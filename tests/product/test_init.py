@@ -89,6 +89,7 @@ def check_kind(root,kind,disposition,object_format="sha1"):
     assert git(pair,"rev-parse","--show-object-format")==object_format
     assert git(pair,"symbolic-ref","--short","HEAD")=="main"
     assert not (pair/".git/objects/info/alternates").exists()
+    assert git(pair,"rev-parse","--is-shallow-repository")=="false"
     assert snapshot(pair) if kind!="empty" else not snapshot(pair)
     # Private commit must not even exist in the paired object database.
     import subprocess
@@ -509,6 +510,64 @@ def transport_isolation_regression(root):
     finally:
         server.shutdown();server.server_close();thread.join(timeout=5)
 
+def shallow_history_regressions(root):
+    root.mkdir()
+    for kind in ("unsafe","shared"):
+        corp,private,public=fixture(root/kind,kind)
+        seed=root/kind/"seed"
+        plan=None
+        if kind=="shared":
+            # Make the complete upstream have a parent while retaining the same tree.
+            git(seed,"commit","--allow-empty","-m","Safe complete history")
+            git(seed,"push",str(public),"main")
+            plan=invoke(corp,public,"--dry-run")
+            assert plan["canApply"]
+        tip=git(public,"rev-parse","HEAD")
+        assert int(git(public,"rev-list","--count","HEAD"))>1
+        complete=public.with_name("complete.git")
+        public.rename(complete)
+        # file:// is required because a local path clone ignores --depth.
+        git(root,"clone","--bare","--depth=1",complete.as_uri(),str(public))
+        assert git(public,"rev-parse","--is-shallow-repository")=="true"
+        assert git(public,"rev-list","--count","HEAD")=="1"
+        assert git(public,"rev-parse","HEAD")==tip
+        before=metadata_snapshot(corp,private,public)
+        for args in (("--dry-run",),("--approve",plan["planId"] if plan else "bad")):
+            result=invoke(corp,public,*args,code=7)
+            assert "shallow" in result["error"].lower() and not result["applied"],result
+            assert metadata_snapshot(corp,private,public)==before
+    print("Shallow public history and same-tip shallow replacement: PASS",flush=True)
+
+def scratch_root_regressions(root):
+    corp,private,public=fixture(root,"shared")
+    # These are empty or Git metadata directories, so initial preflight is clean.
+    nested=corp/"nested";nested.mkdir()
+    ignored=corp/"ignored";ignored.mkdir()
+    (corp/".git/info/exclude").write_text("/ignored/\n",encoding="utf-8")
+    safe=corp.with_name(corp.name+"-temp");safe.mkdir()
+    def temp_env(path):
+        return dict(os.environ,TMPDIR=str(path),TMP=str(path),TEMP=str(path))
+    plan=invoke(corp,public,"--dry-run",env=temp_env(safe))
+    assert plan["canApply"] and not list(safe.iterdir())
+    unsafe_roots=[corp,nested,ignored,corp/".git"]
+    if os.name!="nt":
+        alias=root/"temp-alias"
+        alias.symlink_to(ignored,target_is_directory=True)
+        unsafe_roots.append(alias)
+    for path in unsafe_roots:
+        before=metadata_snapshot(corp,private,public)
+        contents=sorted(p.name for p in path.iterdir())
+        for args in (("--dry-run",),("--approve",plan["planId"])):
+            result=invoke(corp,public,*args,code=4,env=temp_env(path))
+            assert "temporary directory" in result["error"].lower() and not result["applied"],result
+            assert metadata_snapshot(corp,private,public)==before
+            assert sorted(p.name for p in path.iterdir())==contents
+    # Similar path prefix is not containment; approval uses the safe sibling.
+    assert invoke(corp,public,"--approve",plan["planId"],env=temp_env(safe))["applied"]
+    assert not list(safe.iterdir())
+    assert init_json(cli("init","--repo",str(corp),"--rollback","--json",env=temp_env(safe)))["rolledBack"]
+    print("Unsafe scratch roots refused; safe sibling preview and approval: PASS",flush=True)
+
 def main():
     for args in (("--repo","--json"),("--upstream","--json"),("--approve","--json"),
                  ("--json","--repo"),("--json","--upstream","--bad"),
@@ -545,5 +604,7 @@ def main():
         bom_metadata_regressions(root/"bom-metadata")
         url_identity_regressions(root/"url-identity")
         transport_isolation_regression(root/"transport-isolation")
+        shallow_history_regressions(root/"shallow-history")
+        scratch_root_regressions(root/"scratch-root")
         print("M1 initialization cases passed.",flush=True)
 if __name__=="__main__": main()

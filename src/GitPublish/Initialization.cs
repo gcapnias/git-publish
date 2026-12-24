@@ -65,6 +65,7 @@ internal static class Initialization
             byte[] config=File.ReadAllBytes(configPath);
             string configHash=Hash(config);
             await Preflight(root,gitDir);
+            await ValidateScratchRoot(root);
             string branch=await RequireBranch(root);
             string p=await Read(root,"rev-parse","--verify","HEAD^{commit}");
             string origin=await ReadSingle(root,"remote","get-url","--all","origin");
@@ -95,7 +96,7 @@ internal static class Initialization
                 {
                     // Even an empty upstream advertises its object format during clone.
                     // Do not guess from init.defaultObjectFormat or the corporate repository.
-                    await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags",
+                    await RequirePublic(scratch,"clone","--reject-shallow","--no-checkout","--no-local","--no-tags",
                         "--origin","upstream","--template=","--",publicIdentity,candidate);
                     if ((await Read(candidate,"for-each-ref","--format=%(refname)")).Length!=0)
                         throw new InitException("Upstream advanced during preview. Retry.");
@@ -103,7 +104,7 @@ internal static class Initialization
                 }
                 else
                 {
-                    await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags","--single-branch",
+                    await RequirePublic(scratch,"clone","--reject-shallow","--no-checkout","--no-local","--no-tags","--single-branch",
                         "--branch",branch,"--origin","upstream","--template=","--",publicIdentity,candidate);
                     if (await Read(candidate,"rev-parse","HEAD")!=publicHead)
                         throw new InitException("Upstream advanced during preview. Retry.");
@@ -290,12 +291,35 @@ internal static class Initialization
         validated.Add(e.Oid);
         // This is a conservative text check, not a general secret scanner.
     }
+    private static async Task ValidateScratchRoot(string root)
+    {
+        // Check before creating anything or making a public transport request. A Git
+        // discovery ceiling isolates configuration, but does not keep scratch out of
+        // the corporate worktree (including ignored paths and the private Git dir).
+        string temporaryRoot=Path.GetFullPath(Path.GetTempPath());
+        string corporateRoot=Path.TrimEndingDirectorySeparator(root);
+        for(DirectoryInfo? d=new(temporaryRoot);d is not null;d=d.Parent)
+        {
+            if(!d.Exists || (d.Attributes&FileAttributes.ReparsePoint)!=0 ||
+                SamePath(Path.TrimEndingDirectorySeparator(d.FullName),corporateRoot))
+                throw new InitException("Temporary directory must exist outside the corporate checkout without links. Set TMPDIR or TMP/TEMP to a safe location.");
+        }
+        // Also refuse Git discovery through platform-dependent directory aliases
+        // (e.g. Windows short names); never use this probe for public transport.
+        if((await Git.RunAsync(temporaryRoot,"rev-parse","--git-dir")).ExitCode!=128)
+            throw new InitException("Temporary directory must be outside any Git repository. Set TMPDIR or TMP/TEMP to a safe location.");
+    }
+
     private static async Task ValidateIsolation(string candidate)
     {
         string gitDir=Path.Combine(candidate,".git");
         if(!Directory.Exists(gitDir)||File.Exists(Path.Combine(gitDir,"objects","info","alternates"))||
             await Read(candidate,"remote")!="upstream")
             throw new InitException("Public object isolation failed.");
+        // Check the actual store as well as asking clone to reject shallow sources.
+        // Missing historical commits must never be treated as a successful scan.
+        if(await Read(candidate,"rev-parse","--is-shallow-repository")!="false")
+            throw new InitException("Shallow public history is unsupported.");
     }
 
     private static async Task Apply(string root,string gitDir,byte[] old,string scratch,string candidate,string url,Plan plan)
@@ -320,7 +344,7 @@ internal static class Initialization
             byte[] changed=File.ReadAllBytes(newConfig);
             File.Delete(newConfig);
             // Clone only the already verified public store, never corporate objects.
-            await RequirePublic(scratch,"clone","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
+            await RequirePublic(scratch,"clone","--reject-shallow","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
             await ValidateIsolation(paired);
@@ -387,7 +411,9 @@ internal static class Initialization
     private static async Task<string> RequirePublic(string scratch,params string[] args)
     {
         var r=await Git.RunPublicAsync(scratch,args);
-        if(r.ExitCode!=0) throw new InitException("Isolated public Git operation failed; verify anonymous access and TLS trust.",7);
+        if(r.ExitCode!=0) throw new InitException(args[0]=="clone"
+            ? "Isolated public clone failed; shallow history is unsupported. Verify complete history, anonymous access and TLS trust."
+            : "Isolated public Git operation failed; verify anonymous access and TLS trust.",7);
         return r.Output;
     }
     private static async Task<string> Require(string dir,params string[] args)
