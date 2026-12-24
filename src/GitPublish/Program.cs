@@ -45,7 +45,8 @@ internal static class Cli
         for (int i = 1; i < args.Length; i++)
         {
             if (args[i] == "--json" && !json) json = true;
-            else if (args[i] == "--repo" && !repoSpecified && i + 1 < args.Length)
+            else if (args[i] == "--repo" && !repoSpecified && i + 1 < args.Length &&
+                     !args[i + 1].StartsWith("-", StringComparison.Ordinal))
             {
                 directory = args[++i];
                 repoSpecified = true;
