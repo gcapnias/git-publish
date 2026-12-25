@@ -6,6 +6,8 @@ internal static class CommitSafety
     private const string NotesRef = "refs/notes/gitpublish";
     private const string NoteText = "Private\n";
     private const int NoteEntryLimit = 100_000;
+    internal const int CommitScanLimit = 1000;
+    internal const int TreeEntryScanLimit = 250_000;
     private static readonly string[] HookNames = ["pre-commit", "post-commit", "pre-push", "post-rewrite", "pre-merge-commit", "post-merge"];
     private static string LegacyScript(string name) => "#!/bin/sh\n# GitPublish managed hook v1\nexec git publish hook " + name + " \"$@\"\n";
     private static string Script(string name,bool chained)
@@ -21,7 +23,8 @@ internal static class CommitSafety
     }
     internal sealed record Context(string Root, string GitDir, string Common, string? Branch, Initialization.State State, string Head, PublicationPolicy Policy, string Origin);
     internal sealed record Finding(string Commit, string Classification, string? Error);
-    internal sealed record Report(bool Ok, bool PublicationReady, string Baseline, string Head, int Repaired, List<Finding> Commits, bool ScannerConfigured);
+    internal sealed record Report(bool Ok, bool PublicationReady, string Baseline, string Head, int Repaired, List<Finding> Commits, bool ScannerConfigured,
+        [property:System.Text.Json.Serialization.JsonIgnore] int CorporateTreeEntries);
     public static bool HasManagedHooks(string gitDir) => HookNames.Any(n =>
         File.Exists(Path.Combine(gitDir,"hooks",n)) && File.ReadAllText(Path.Combine(gitDir,"hooks",n)).Contains("# GitPublish managed hook"));
     private static void Print(object value, bool json)
@@ -350,20 +353,19 @@ internal static class CommitSafety
     {
         string? notesTip=await Ref(c.Root,NotesRef);
         var notes=await ReadNotes(c,notesTip);
-        var commits=Lines(await Initialization.Require(c.Root,"rev-list","--max-count=1001","--reverse","--topo-order",c.State.PrivateHead+".."+c.Head));
-        if(commits.Length>1000)throw new InitException("M2 commit scan limit exceeded.");
+        var commits=Lines(await Initialization.Require(c.Root,"rev-list","--max-count="+(CommitScanLimit+1),"--reverse","--topo-order",c.State.PrivateHead+".."+c.Head));
+        if(commits.Length>CommitScanLimit)throw new InitException("M2 commit scan limit exceeded.");
         var findings=new List<Finding>();
         var inspected=new HashSet<string>();
         var protectedBlobs=new HashSet<string>();
         // Avoid retaining every full tree at once. Bound total path inspection per
         // history while preserving the all-history protected-blob check.
-        const int scanEntryLimit=250_000;
         int scanned=0;
         foreach(string commit in new[]{c.State.PrivateHead}.Concat(commits))
         {
             var tree=await Initialization.Tree(c.Root,commit);
             scanned+=tree.Count;
-            if(scanned>scanEntryLimit)throw new InitException("Corporate tree inspection limit exceeded.");
+            if(scanned>TreeEntryScanLimit)throw new InitException("Corporate tree inspection limit exceeded.");
             foreach(var pair in tree)
                 if(c.Policy.IsProtected(pair.Key))protectedBlobs.Add(pair.Value.Oid);
         }
@@ -384,8 +386,8 @@ internal static class CommitSafety
         var knownPublic=new HashSet<string>(StringComparer.Ordinal);
         if(sync.PublicHead is not null)
         {
-            var publicCommits=Lines(await Initialization.Require(pairRoot,"rev-list","--max-count=1001",sync.PublicHead));
-            if(publicCommits.Length>1000)throw new InitException("Public history scan limit exceeded.");
+            var publicCommits=Lines(await Initialization.Require(pairRoot,"rev-list","--max-count="+(CommitScanLimit+1),sync.PublicHead));
+            if(publicCommits.Length>CommitScanLimit)throw new InitException("Public history scan limit exceeded.");
             var publicBlobs=new HashSet<string>();
             int scannedPublic=0;
             foreach(string commit in publicCommits)
@@ -394,7 +396,7 @@ internal static class CommitSafety
                 await Synchronization.ScanMetadata(c,await Initialization.Require(pairRoot,"cat-file","commit",commit));
                 var tree=await Initialization.Tree(pairRoot,commit);
                 scannedPublic+=tree.Count;
-                if(scannedPublic>scanEntryLimit)throw new InitException("Public tree inspection limit exceeded.");
+                if(scannedPublic>TreeEntryScanLimit)throw new InitException("Public tree inspection limit exceeded.");
                 foreach(var pair in tree)
                 {
                     if(c.Policy.IsProtected(pair.Key)||protectedBlobs.Contains(pair.Value.Oid))
@@ -445,7 +447,7 @@ internal static class CommitSafety
                     if(findings[i].Error=="missing-private-note"){findings[i]=findings[i] with {Error=null};repaired++;}
             }
         }
-        return new(findings.All(f=>f.Error is null),false,c.State.PrivateHead,c.Head,repaired,findings,SecretScanner.Configured(c.Common));
+        return new(findings.All(f=>f.Error is null),false,c.State.PrivateHead,c.Head,repaired,findings,SecretScanner.Configured(c.Common),scanned);
     }
     internal static async Task Mark(Context c,string commit)
     {

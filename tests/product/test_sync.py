@@ -1,8 +1,10 @@
 """M3 acceptance: disposable separate object stores, canonical IDs, import/release and refusal."""
+import hashlib
 import json
 import os
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
 from test_init import fixture, snapshot
 from test_cli import run
@@ -245,7 +247,122 @@ def refusals(root):
     pending.unlink()  # test-only synthetic intent, never a recovery procedure
     print("M3 stale approval, metadata, protected copy/history and interrupted intent refusal: PASS",flush=True)
 
+def fast_history(repo,count,large=False):
+    """Build bounded lab histories in one Git process, not 999 native commits."""
+    baseline=ref(repo)
+    script=bytearray()
+    for i in range(count):
+        message=f"Budget fixture {i}".encode()
+        script.extend(b"commit refs/heads/main\ncommitter Budget Test <test@example.invalid> 1700000000 +0000\n")
+        script.extend(f"data {len(message)}\n".encode()+message+b"\n")
+        if i==0:
+            script.extend(f"from {baseline}\n".encode())
+        if large:
+            if i==0:
+                script.extend(b"M 100644 inline data/f00000.txt\ndata 5\ntext\n\n")
+                # All 10,000 files use one known-safe blob; only tree-entry totals matter.
+                blob=subprocess.check_output(["git","hash-object","-w","--stdin"],cwd=repo,input=b"text\n",timeout=30).strip()
+                for n in range(1,10000):
+                    script.extend(b"M 100644 "+blob+f" data/f{n:05d}.txt\n".encode())
+        else:
+            data=f"budget revision {i}\n".encode()
+            script.extend(b"M 100644 inline product.txt\n"+f"data {len(data)}\n".encode()+data+b"\n")
+        script.extend(b"\n")
+    result=subprocess.run(["git","fast-import","--quiet"],cwd=repo,input=script,capture_output=True,timeout=90)
+    assert result.returncode==0,result.stderr.decode(errors="replace")
+    assert git(repo,"rev-list","--count",baseline+"..HEAD")==str(count)
+
+def unchanged_rejection(corp,private,public,action,expected,code=4,*extra):
+    before=immutable(corp,private,public)
+    result=gp(corp,action,"--dry-run",*extra,code=code)
+    assert expected in result["error"],result
+    assert immutable(corp,private,public)==before
+    assert not (corp/".git/gitpublish/sync.pending.json").exists()
+
+def budgets(root):
+    root.mkdir()
+    corp,private,public=fixture(root/"commit-limit","shared")
+    initialize(corp,public)
+    fast_history(corp,999)
+    git(corp,"reset","--hard","HEAD")
+    unchanged_rejection(corp,private,public,"release","Projected corporate commit scan limit")
+    before=immutable(corp,private,public)
+    rejected=gp(corp,"release","--approve","stale-budget-plan",code=4)
+    assert "Projected corporate commit scan limit" in rejected["error"]
+    assert immutable(corp,private,public)==before
+    assert not (corp/".git/gitpublish/sync.pending.json").exists()
+    # The incoming history is under its own 1,000-commit ceiling; the projected
+    # union with the corporate change and integration would be 1,001.
+    corp,private,public=fixture(root/"import-limit","shared")
+    initialize(corp,public)
+    commit(corp,"local.txt",b"local\n","Corporate change")
+    fast_history(public,999)
+    unchanged_rejection(corp,private,public,"import","Projected corporate commit scan limit")
+    # 24 x 10,001 entries (plus the shared public root) fit the public limit,
+    # but the private integration's tree would exceed the corporate entry budget.
+    corp,private,public=fixture(root/"tree-limit","shared")
+    initialize(corp,public)
+    fast_history(public,24,large=True)
+    unchanged_rejection(corp,private,public,"import","Projected corporate tree inspection limit")
+    print("M3 projected commit and tree limits: PASS",flush=True)
+
+def scanner_cases(root,scanner):
+    corp,private,public=fixture(root,"shared")
+    initialize(corp,public);gp(corp,"hooks","install")
+    gp(corp,"scanner","configure","--executable",str(scanner))
+    assert gp(corp,"verify")["scannerConfigured"]
+    # Synthetic test material only; never use live credentials.
+    synthetic="AWS_ACCESS_KEY_ID=AKIAZ3XY7QWERTYUIOP2"
+    token=hashlib.sha256(b"GitPublish multiline scanner regression").hexdigest()[:32]
+    base=b"placeholder\n=\nplaceholder\n"
+    left=b"adafruit\n=\nplaceholder\n"
+    right=f"placeholder\n=\n{token}\n".encode()
+    merged=f"adafruit\n=\n{token}\n".encode()
+    # Prove this fixture exercises a true scanner-only merged finding: each
+    # side is clean separately, while their non-overlapping merge is rejected.
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(("GITLEAKS_","GIT_"))}
+    for contents,expected in [(base,0),(left,0),(right,0),(merged,19)]:
+        check=subprocess.run([str(scanner),"stdin","--no-banner","--redact=100","--exit-code=19","--log-level=error","--ignore-gitleaks-allow"],
+                             input=contents,cwd=root,env=env,capture_output=True,timeout=30)
+        assert check.returncode==expected,("synthetic merged scanner fixture",check.returncode,expected)
+    def refused(action,*args):
+        before=immutable(corp,private,public)
+        result=subprocess.run(["git","publish",action,"--dry-run",*args,"--json"],cwd=corp,capture_output=True,text=True,timeout=90)
+        assert result.returncode==3,(action,result.returncode)
+        parsed=json.loads(result.stdout)
+        assert parsed["schemaVersion"]==1 and parsed["error"]=="Secret scanner rejected eligible content."
+        assert not result.stderr.strip()
+        for value in (synthetic,synthetic.split("=")[1],token,"adafruit-api-key","aws-access-token"):
+            assert value not in result.stdout and value not in result.stderr
+        assert immutable(corp,private,public)==before
+        assert not (corp/".git/gitpublish/sync.pending.json").exists()
+    commit(corp,"product.txt",base,"Safe baseline")
+    commit(corp,"merge.txt",b"one\ntwo\nthree\n","Safe merge baseline")
+    refused("release","--message",synthetic)
+    first=approve(corp,"release",preview(corp,"release","--message","Scanned release"),"--message","Scanned release")
+    assert first["applied"];manual_public_push(corp)
+    client=client_clone(root,public)
+    commit(client,"merge.txt",b"CLIENT one\ntwo\nthree\n","Safe client edit")
+    git(client,"push","origin","main")
+    commit(corp,"merge.txt",b"one\ntwo\nCORP three\n","Safe corporate edit")
+    result=approve(corp,"import",preview(corp,"import"))
+    assert result["applied"] and read(corp,ref(corp),"merge.txt")=="CLIENT one\ntwo\nCORP three"
+    assert gp(corp,"verify")["ok"]
+    # Reconciliation itself must scan assembled text, not just each source blob.
+    commit(client,"product.txt",right,"Independent public edit")
+    git(client,"push","origin","main")
+    commit(corp,"product.txt",left,"Independent corporate edit")
+    refused("import")
+    # A secret in otherwise safe incoming commit metadata is also rejected.
+    commit(client,"metadata.txt",b"safe file content\n",synthetic)
+    git(client,"push","origin","main")
+    refused("import")
+    print("M3 real Gitleaks release, metadata, clean merge and merged-only rejection: PASS",flush=True)
+
 def main():
     with tempfile.TemporaryDirectory(prefix="gitpublish sync ",ignore_cleanup_errors=True) as temp:
         root=Path(temp);shared(root/"shared");initial(root/"empty","empty");initial(root/"unrelated","unrelated");refusals(root/"refusals")
+        budgets(root/"budgets")
+        if len(sys.argv)>1:scanner_cases(root/"scanner",Path(sys.argv[1]).resolve())
+        else:print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()

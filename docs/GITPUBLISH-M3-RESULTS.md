@@ -40,6 +40,11 @@ This milestone retains the reviewed M2.1 JSON schema, exact note/blob validation
 - #41: explicitly override author and committer names and emails, even when global Git settings provide different identities. Regression tests the actual canonical metadata.
 - #42: allow only exact standard LFS filter keys in NUL-delimited name-only configuration checks, including the paired public store. Reject unsupported filters before inspecting status and disable the permitted LFS filters for status and the controlled merge. Regression covers global nested LFS subsections, paired configuration, and accepted exact keys.
 
+## Second PR #39 review corrections
+
+- #43: preview and approval project the bounded corporate and public histories before any synchronization intent or ref update. Already reachable commits are excluded from the new public ancestor count, and new canonical/integration trees are charged to the same entry limits as verification. A near-limit release, an incoming history whose union exceeds the corporate commit limit, and a public graph fitting its own tree budget but exceeding the projected corporate tree budget are rejected without state changes.
+- #44: the synchronization CI matrix installs the same pinned, checksum-verified Gitleaks as M2.1. Tests exercise successful scanned release/import, refusal of synthetic secrets in release messages and public commit metadata, and refusal when two individually clean text edits compose a scanner finding only after reconciliation. Rejection output is checked for redaction and refs/index are unchanged.
+
 ## Acceptance
 
 `tests/product/test_sync.py` tests disposable local bare remotes, canonical ID equality across object stores, exact protected context preservation, private notes and native private push, repeated release after simulated public push and import, native non-overlapping same-file merge, conflict refusal and unchanged refs/index, empty public root, unrelated baseline adoption, stale approval, nested eligible file rename, exact protected-blob copy, unsafe historical public paths/metadata, accepted-checkpoint reset and a synthetic interrupted-intent refusal. Git object checks assert private commits and protected blobs are absent from the isolated/public stores. Prior M0–M2.1 suites remain in the matrix.

@@ -81,5 +81,7 @@ jobs:
           dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.5 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
-          python tests/product/test_sync.py
+          $scanner = python tests/product/install_gitleaks.py (Join-Path $env:RUNNER_TEMP 'gitpublish-scanner')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/product/test_sync.py $scanner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

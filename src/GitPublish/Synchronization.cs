@@ -75,10 +75,23 @@ internal static class Synchronization
                 throw new InitException("Invalid release message.",2);
             var c=await CommitSafety.Open(root);
             await Clean(c);
-            if(!(await CommitSafety.Verify(c,false)).Ok)throw new InitException("Corporate verification failed; resolve notes or commit classification first.");
             var checkpoint=Load(c);
             string pair=Pair(c);
             string url=await PublicUrl(c);
+            var privateTree=await Initialization.Tree(c.Root,c.Head);
+            var eligible=Eligible(c,privateTree);
+            var baseline=checkpoint.PublicHead is null?new Dictionary<string,Initialization.Entry>(StringComparer.Ordinal):
+                await Initialization.Tree(pair,checkpoint.PublicHead);
+            // Fast refusal near the corporate commit ceiling, before the expensive
+            // verification walk or any transport. An actual release needs two new commits.
+            if(cmd=="release"&&(checkpoint.PublicHead is null||Changed(baseline,eligible).Count!=0))
+            {
+                var history=await History(c.Root,c.State.PrivateHead+".."+c.Head);
+                if(history.Length+2>CommitSafety.CommitScanLimit)
+                    throw new InitException("Projected corporate commit scan limit exceeded.");
+            }
+            var verified=await CommitSafety.Verify(c,false);
+            if(!verified.Ok)throw new InitException("Corporate verification failed; resolve notes or commit classification first.");
             await Initialization.ValidateScratchRoot(c.Root);
             string scratch=Directory.CreateTempSubdirectory("gitpublish-sync-").FullName;
             bool retainScratch=false;
@@ -97,10 +110,22 @@ internal static class Synchronization
                 if(checkpoint.PublicHead is not null&&remote!=checkpoint.PublicHead&&
                     (await Git.RunAsync(isolated,"merge-base","--is-ancestor",checkpoint.PublicHead,remote!)).ExitCode!=0)
                     throw new InitException("Upstream history is not a fast-forward of the accepted checkpoint.");
-                var privateTree=await Initialization.Tree(c.Root,c.Head);
-                var eligible=Eligible(c,privateTree);
                 var incoming=remote is null?new Dictionary<string,Initialization.Entry>(StringComparer.Ordinal):await Initialization.Tree(isolated,remote);
-                await ScanPublic(c,isolated,remote);
+                var publicHistory=remote is null?Array.Empty<string>():await History(isolated,remote);
+                bool already=remote is not null&&(await Git.RunAsync(c.Root,"merge-base","--is-ancestor",remote,c.Head)).ExitCode==0;
+                bool noChange=cmd=="release"?Changed(incoming,eligible).Count==0&&remote is not null:remote==checkpoint.PublicHead&&already;
+                // Unrelated matching baseline can be adopted through import, without manufacturing an empty release.
+                if(cmd=="release"&&noChange&&!already)throw new InitException("Adopt the equal public baseline with import first.");
+                var addedPublic=noChange||already?new HashSet<string>(StringComparer.Ordinal):await NewPublicAncestors(c,publicHistory);
+                if(!noChange)
+                {
+                    int releaseCommit=cmd=="release"?1:0;
+                    if(publicHistory.Length+releaseCommit>CommitSafety.CommitScanLimit)
+                        throw new InitException("Projected public commit scan limit exceeded.");
+                    if(verified.Commits.Count+addedPublic.Count+releaseCommit+1>CommitSafety.CommitScanLimit)
+                        throw new InitException("Projected corporate commit scan limit exceeded.");
+                }
+                var publicEntries=await ScanPublic(c,isolated,remote,publicHistory);
                 // Reject protected content before writing even eligible candidate objects to the public store.
                 var protectedBlobs=await ProtectedBlobs(c);
                 var eligibleBlobs=new HashSet<string>();
@@ -109,8 +134,6 @@ internal static class Synchronization
                     if(protectedBlobs.Contains(e.Oid))throw new InitException("Eligible content duplicates a protected blob.",3);
                     await SecretScanner.Validate(c.Common,c.Root,e,eligibleBlobs);
                 }
-                var baseline=checkpoint.PublicHead is null?new Dictionary<string,Initialization.Entry>(StringComparer.Ordinal):
-                    await Initialization.Tree(pair,checkpoint.PublicHead);
                 Dictionary<string,Initialization.Entry> target;
                 if(cmd=="release")
                 {
@@ -128,10 +151,19 @@ internal static class Synchronization
                 ValidatePaths(integrated.Keys);
                 ValidatePaths(target.Keys);
                 var differences=Changed(cmd=="release"?incoming:eligible,target);
-                bool already=remote is not null&&(await Git.RunAsync(c.Root,"merge-base","--is-ancestor",remote,c.Head)).ExitCode==0;
-                bool noChange=cmd=="release"?differences.Count==0&&remote is not null:remote==checkpoint.PublicHead&&already;
-                // Unrelated matching baseline can be adopted through import, without manufacturing an empty release.
-                if(cmd=="release"&&noChange&&!already)throw new InitException("Adopt the equal public baseline with import first.");
+                if(!noChange)
+                {
+                    // Verification counts the corporate baseline and every commit in
+                    // PrivateHead..HEAD, plus the *entire* public graph separately.
+                    // Charge each newly reachable public tree once and reserve both
+                    // the planned release tree (if any) and private integration tree.
+                    long releaseEntries=cmd=="release"?target.Count:0;
+                    if(publicEntries.Values.Sum(x=>(long)x)+releaseEntries>CommitSafety.TreeEntryScanLimit)
+                        throw new InitException("Projected public tree inspection limit exceeded.");
+                    long addedEntries=addedPublic.Sum(oid=>(long)publicEntries[oid]);
+                    if(verified.CorporateTreeEntries+addedEntries+releaseEntries+integrated.Count>CommitSafety.TreeEntryScanLimit)
+                        throw new InitException("Projected corporate tree inspection limit exceeded.");
+                }
                 string id=Initialization.Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
                 {
                     cmd,c.Root,c.Branch,c.Head,publicHead=checkpoint.PublicHead,remote,notes,c.Policy.Fingerprint,
@@ -293,15 +325,53 @@ internal static class Synchronization
     private static List<string> Changed(Dictionary<string,Initialization.Entry> a,Dictionary<string,Initialization.Entry> b)=>
         a.Keys.Union(b.Keys,StringComparer.Ordinal).Where(k=>a.GetValueOrDefault(k)!=b.GetValueOrDefault(k)).Order(StringComparer.Ordinal).ToList();
 
+    private static async Task<string[]> History(string store,string range)
+    {
+        var commits=Lines(await Initialization.Require(store,"rev-list","--max-count="+(CommitSafety.CommitScanLimit+1),range));
+        if(commits.Length>CommitSafety.CommitScanLimit||commits.Any(oid=>!CommitSafety.Oid(oid)))
+            throw new InitException("History scan limit exceeded or invalid history.");
+        return commits;
+    }
+    private static async Task<HashSet<string>> NewPublicAncestors(CommitSafety.Context c,string[] publicHistory)
+    {
+        // Only public OIDs go into the corporate store. Never make corporate
+        // objects available to the isolated public store, even as alternates.
+        var added=new HashSet<string>(StringComparer.Ordinal);
+        if(publicHistory.Length==0)return added;
+        var present=new List<string>();
+        var objects=await Git.RunInputAsync(c.Root,string.Join("\n",publicHistory)+"\n","cat-file","--batch-check=%(objectname) %(objecttype)");
+        var rows=Lines(objects.Output);
+        if(objects.ExitCode!=0||rows.Length!=publicHistory.Length)throw new InitException("Cannot inspect projected public ancestors.");
+        for(int i=0;i<rows.Length;i++)
+        {
+            string oid=publicHistory[i];
+            if(rows[i]==oid+" commit")present.Add(oid);
+            else if(rows[i]==oid+" missing")added.Add(oid);
+            else throw new InitException("Invalid projected public ancestor.");
+        }
+        if(present.Count>0)
+        {
+            // Some public objects may exist locally without being ancestors of HEAD.
+            // Count them too, but do not double count an already reachable commit.
+            var result=await Git.RunInputAsync(c.Root,string.Join("\n",present)+"\n^"+c.Head+"\n",
+                "rev-list","--max-count="+(CommitSafety.CommitScanLimit+1),"--stdin");
+            var unreachable=Lines(result.Output);
+            var publicIds=publicHistory.ToHashSet(StringComparer.Ordinal);
+            if(result.ExitCode!=0||unreachable.Length>CommitSafety.CommitScanLimit||unreachable.Any(oid=>!publicIds.Contains(oid)))
+                throw new InitException("Cannot determine projected corporate ancestors.");
+            added.UnionWith(unreachable);
+        }
+        return added;
+    }
+
     private static async Task<HashSet<string>> ProtectedBlobs(CommitSafety.Context c)
     {
-        var commits=Lines(await Initialization.Require(c.Root,"rev-list","--max-count=1001",c.State.PrivateHead+".."+c.Head));
-        if(commits.Length>1000)throw new InitException("History scan limit exceeded.");
+        var commits=await History(c.Root,c.State.PrivateHead+".."+c.Head);
         var result=new HashSet<string>();int count=0;
         foreach(string commit in new[]{c.State.PrivateHead}.Concat(commits))
             foreach(var pair in await Initialization.Tree(c.Root,commit))
             {
-                if(++count>250000)throw new InitException("History tree limit exceeded.");
+                if(++count>CommitSafety.TreeEntryScanLimit)throw new InitException("History tree limit exceeded.");
                 if(c.Policy.IsProtected(pair.Key))result.Add(pair.Value.Oid);
             }
         return result;
@@ -312,23 +382,26 @@ internal static class Synchronization
             throw new InitException("Suspicious public commit metadata.",3);
         await SecretScanner.ValidateText(c.Common,text);
     }
-    private static async Task ScanPublic(CommitSafety.Context c,string store,string? head)
+    private static async Task<Dictionary<string,int>> ScanPublic(CommitSafety.Context c,string store,string? head,string[]? history=null)
     {
-        if(head is null)return;
+        var entries=new Dictionary<string,int>(StringComparer.Ordinal);
+        if(head is null)return entries;
         var protectedBlobs=await ProtectedBlobs(c);
-        var commits=Lines(await Initialization.Require(store,"rev-list","--max-count=1001",head));
-        if(commits.Length>1000)throw new InitException("Public history scan limit exceeded.");
+        var commits=history??await History(store,head);
         var seen=new HashSet<string>();int count=0;
         foreach(string commit in commits)
         {
             await ScanMetadata(c,await Initialization.Require(store,"cat-file","commit",commit));
-            foreach(var pair in await Initialization.Tree(store,commit))
+            var tree=await Initialization.Tree(store,commit);
+            entries.Add(commit,tree.Count);
+            foreach(var pair in tree)
             {
-                if(++count>250000)throw new InitException("Public graph tree limit exceeded.");
+                if(++count>CommitSafety.TreeEntryScanLimit)throw new InitException("Public graph tree limit exceeded.");
                 if(c.Policy.IsProtected(pair.Key)||protectedBlobs.Contains(pair.Value.Oid))throw new InitException("Protected content in public graph.",3);
                 await SecretScanner.Validate(c.Common,store,pair.Value,seen);
             }
         }
+        return entries;
     }
 
     private static async Task<Dictionary<string,Initialization.Entry>> Reconcile(CommitSafety.Context c,
