@@ -21,22 +21,28 @@ The checks used targeted detection of recognizable credential formats (including
 ## Findings and disposition
 
 - Credential-shaped text matches in historical tracked source were reviewed in context: intentional synthetic scanner probes and regression fixtures; no confirmed live credential was found by these checks. No token-shaped match was found in the returned job logs or archive member scan.
-- Historical commit author metadata contains a non-noreply email address. A visibility change can disclose this metadata. The owner must explicitly accept disclosure or choose an appropriate sanitized publication strategy.
-- The experimental hosted pilot workflow, guide and historical job log identify two dedicated private synthetic pilot repositories. The development history also records pilot object identifiers. These are not treated as production data, but the owner must explicitly accept their disclosure or choose a sanitized publication strategy.
-- Committed evidence includes temporary execution-workspace identifiers. Three retained package artifacts include historical build-path strings. No organization-specific domain or credential match was found in these archive scans; owner acceptance of historical build metadata is still required. Compiled package contents were not decompiled.
-- A dedicated temporary hosted-pilot credential was used on the earlier experimental branch. The workflow is restricted to that private repository and branch and did not upload the pilot workspace. Confirm that the temporary PAT has been revoked and its Actions secret removed before changing visibility; the scan cannot verify secret-store state or revocation.
-- The owner-approved MIT license is added to the reviewed branch; the owner must confirm authority to license all included material. Third-party dependencies and workflow actions retain their own licenses. The public README describes M3 accurately and warns against production use.
+- Historical commit author metadata contains a non-noreply email address. A visibility change can disclose this metadata. The owner explicitly accepted disclosure on 2026-12-25 and chose to retain the existing history.
+- The experimental hosted pilot workflow, guide and historical job log identify two dedicated private synthetic pilot repositories. The development history also records pilot object identifiers. These are not treated as production data. On 2026-12-25 the owner explicitly chose to retain the evidence and repository references; the separate pilot repositories remain private.
+- Committed evidence includes temporary execution-workspace identifiers. Three retained package artifacts include historical build-path strings. No organization-specific domain or credential match was found in these archive scans; the owner chose to retain the evidence on 2026-12-25. Compiled package contents were not decompiled.
+- A dedicated temporary hosted-pilot credential was used on the earlier experimental branch. The workflow is restricted to that private repository and branch and did not upload the pilot workspace. On 2026-12-25 the owner confirmed that the PAT has not been revoked and directed that it remain available until the remaining development-branch implementation has been integrated through sequential reviewed PRs into `main`. Do not revoke the PAT or remove the Actions secret during that private review phase. Confirm revocation and secret removal afterwards, before changing visibility; the scan cannot verify secret-store state or revocation.
+- The owner-approved MIT license is added to the reviewed branch; the owner confirmed the copyright attribution and authority to license the included material on 2026-12-25. Third-party dependencies and workflow actions retain their own licenses. The public README describes M3 accurately and warns against production use.
 
 ## Required gates
 
 - [x] Inventory accessible refs, historical trees, text blobs, committed archives, discussions, retained artifacts and job logs.
 - [x] Targeted credential and confidentiality checks on the accessible inventory; distinguish synthetic test markers from potential secrets.
 - [x] Prepare MIT license and M3 README changes as a dedicated PR.
-- [ ] Owner accepts disclosure of historical author metadata, synthetic-pilot identifiers and historical build-path metadata, or explicitly chooses sanitization instead.
-- [ ] Owner confirms pilot PAT revocation and source Actions secret removal.
-- [ ] Owner confirms licensing authority and accepts the limited nature of this audit; review any additional obligations or potential confidential material.
+### Readiness PR gates
+
+- [x] Owner accepts historical author metadata disclosure and retention of evidence, pilot references and historical build metadata.
+- [x] Owner confirms copyright attribution and licensing authority. Audit limitations and third-party obligations remain as described above.
 - [ ] CI and Copilot review of this PR, address findings, then merge with approval.
+
+### Later public-visibility gates (not blockers for merging this preparation PR)
+
+- [ ] Complete the remaining sequential reviewed implementation PRs from `develop` into `main`, keeping the repository private throughout.
+- [ ] After that private review phase, owner confirms pilot PAT revocation and source Actions secret removal.
 - [ ] Recheck refs, PRs and Actions surfaces created or updated after this inventory, including this PR's own runs and artifacts.
-- [ ] Separate explicit approval to change repository visibility. Do not change visibility as part of this PR.
+- [ ] Obtain separate explicit approval to change repository visibility. Do not change visibility as part of this PR.
 
 Do not rewrite or delete history, remove retained evidence, or alter pilot repositories as part of this review without separate approval. If any disclosure is unacceptable, stop and agree on a sanitization plan before publication. A normal deletion from the current tree does not remove historical Git objects, PR discussions or Actions logs. M4 remains a separate reviewed implementation PR.
