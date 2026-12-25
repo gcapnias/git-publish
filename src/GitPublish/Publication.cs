@@ -11,7 +11,8 @@ internal static class Publication
     private sealed record Plan(int Schema,string Branch,string OriginId,string UpstreamId,string Policy,string Scanner,
         Refs Before,string Corporate,string Notes,string Public,string Tree);
     private sealed record StateRecord(int Schema,string Operation,string Owner,string Stage,Plan Plan);
-    private sealed record Journal(int Schema,string Operation,string Owner,Plan Plan,string Claim,string PrivatePushed,string Complete);
+    // Missing marker means a legacy/uncertain journal, never proof of no attempt.
+    private sealed record Journal(int Schema,string Operation,string Owner,Plan Plan,string Claim,string PrivatePushed,string Complete,bool? ClaimAttempted=null);
     private static string PathFor(CommitSafety.Context c)=>Path.Combine(c.Common,"gitpublish","publication.json");
     private static string Pin(Journal j)=>"refs/gitpublish/publication/"+j.Complete;
     private static string Branch(CommitSafety.Context c)=>"refs/heads/"+c.State.Branch;
@@ -147,16 +148,18 @@ internal static class Publication
         if(!CommitSafety.Oid(sha))throw Stop("Cannot create private state commit.");
         return sha;
     }
-    private static void Persist(string path,Journal j)
+    private static void Persist(string path,Journal j,bool replace=false)
     {
-        // Atomic rename after flushing the complete write-ahead record. No remote writes before this.
+        // Atomic rename after flushing the complete write-ahead record. Updates
+        // run under sync.lock; a claim push cannot start before its attempt marker
+        // is durably installed. Power-loss/directory fsync remains out of scope.
         string tmp=path+"."+Guid.NewGuid().ToString("N");
         using(var file=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {
             if(!OperatingSystem.IsWindows())File.SetUnixFileMode(tmp,UnixFileMode.UserRead|UnixFileMode.UserWrite);
             JsonSerializer.Serialize(file,j,Json);file.Flush(true);
         }
-        File.Move(tmp,path);
+        File.Move(tmp,path,replace);
     }
     private static Journal Load(string path)
     {
@@ -245,6 +248,13 @@ internal static class Publication
             switch(stage)
             {
                 case "before-claim":
+                    // Even a failed or terminated client can leave an accepting
+                    // receive-pack active. Persist before calling any claim push.
+                    if(j.ClaimAttempted!=true)
+                    {
+                        j=j with {ClaimAttempted=true};
+                        Persist(PathFor(c),j,replace:true);
+                    }
                     await Push(c.Root,"origin",true,(State,p.Before.State,j.Claim));break;
                 case "claimed":
                     await Push(c.Root,"origin",true,(Branch(c),p.Before.Corporate,p.Corporate),(Notes,p.Before.Notes,p.Notes),(State,j.Claim,j.PrivatePushed));break;
@@ -286,7 +296,7 @@ internal static class Publication
             {
                 if(!File.Exists(path)){Print(new{ok=true,incomplete=false},json);return 0;}
                 var j=Load(path);await ValidateJournal(c,j);
-                Print(new{ok=true,incomplete=true,operation=j.Operation,stage=Stage(j,await Observe(c))},json);return 0;
+                Print(new{ok=true,incomplete=true,operation=j.Operation,claimAttempted=j.ClaimAttempted!=false,stage=Stage(j,await Observe(c))},json);return 0;
             }
             if(cmd=="push"&&preview)
             {
@@ -312,23 +322,30 @@ internal static class Publication
                 string claim=await MakeState(c,p,owner,"claimed",p.Before.State);
                 string pushed=await MakeState(c,p,owner,"private-pushed",claim);
                 string complete=await MakeState(c,p,owner,"complete",pushed);
-                journal=new(1,Id(p),owner,p,claim,pushed,complete);
+                journal=new(1,Id(p),owner,p,claim,pushed,complete,ClaimAttempted:false);
                 await Initialization.Require(c.Root,"update-ref",Pin(journal),complete,new string('0',complete.Length));
                 Persist(path,journal);
             }
             else journal=Load(path);
             if(abandon)
             {
-                // Abandon only an untouched operation, with the original entire ref tuple still present.
                 await ValidateJournal(c,journal);
                 var current=await Observe(c);
-                if(current!=journal.Plan.Before)
+                // Only an explicitly unattempted journal and unchanged tuple
+                // prove that there is no outstanding claim submission.
+                // For every other case, require a strictly advanced private
+                // state tip, not merely a different corporate/public/notes ref.
+                if(journal.ClaimAttempted!=false||current!=journal.Plan.Before)
                 {
-                    if(current.State is null)throw Stop("Cannot prove no claim was acquired; preserve journal.");
+                    if(current.State is null||current.State==journal.Plan.Before.State)
+                        throw Stop("Cannot prove an attempted claim can no longer be acquired; preserve journal.");
                     await FetchState(c,current.State);
                     _=await ReadState(c,current.State);
                     if(journal.Plan.Before.State is string before)
                         await FastForward(c.Root,before,current.State);
+                    // Under the required append-only server state policy, this
+                    // different tip fences the original expected-old lease.
+                    // A claim on its ancestry was acquired and cannot be dropped.
                     var ancestry=await Git.RunAsync(c.Root,"merge-base","--is-ancestor",journal.Claim,current.State);
                     if(ancestry.ExitCode!=1||await Observe(c)!=current)
                         throw Stop("Cannot abandon an acquired or uncertain claim; preserve journal.");
