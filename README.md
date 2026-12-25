@@ -1,6 +1,8 @@
 # GitPublish
 
-GitPublish is an investigation into selective, bidirectional Git repository synchronization for corporate software development.
+GitPublish is an experimental .NET CLI and a set of reproducible feasibility tests for selective, bidirectional Git repository synchronization. It keeps private development history separate from a canonical public product history.
+
+> **Development preview — not production-ready.** The reviewed default branch implements local preparation and import through M3; it does not push a release to upstream. Use disposable, synthetic repositories only. Do not rely on GitPublish as the sole confidentiality or data-loss protection boundary.
 
 Companies increasingly use coding-agent instructions, skills, commands, architectural decision records, research, and project-specific context alongside their product source code. Those assets should remain private even when the product itself is shared with clients or published.
 
@@ -19,7 +21,7 @@ A private, versioned exclusion file defines which project paths are not eligible
 /.gitpublishignore
 ```
 
-The test implementation uses a fixed version of these rules. Production filtering syntax, branch pairing, public commit timing, hooks, and shared synchronization state remain design questions.
+The original feasibility experiments use fixed rules. The reviewed CLI validates a versioned exclusion policy and local pairing; future publication, recovery and multi-developer acceptance still require separate review.
 
 ```mermaid
 flowchart LR
@@ -28,7 +30,7 @@ flowchart LR
     L <--> O[upstream: client or public remote]
 ```
 
-## Current status: implementation foundation
+## Current status: M3 reviewed on `main`
 
 The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation and reviewed upstream import; automated remote publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
@@ -124,3 +126,8 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 - [Gate F results: initiation and release lifecycle (TC21–TC24)](docs/GITPUBLISH-GATE-F-RESULTS.md)
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. The revised technical specification is the product architecture baseline.
+
+
+## License
+
+GitPublish is licensed under the [MIT License](LICENSE). The license does not imply production readiness or guarantee confidentiality, security or fitness for a particular purpose. See the [open-source readiness checklist](docs/GITPUBLISH-OPEN-SOURCE-READINESS.md).

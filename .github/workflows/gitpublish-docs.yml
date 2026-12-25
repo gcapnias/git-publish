@@ -1,0 +1,44 @@
+name: GitPublish documentation checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - '.github/workflows/gitpublish-docs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate license and README links
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          from urllib.parse import urlsplit, unquote
+
+          root = Path.cwd()
+          readme = (root / "README.md").read_text(encoding="utf-8")
+          license_text = (root / "LICENSE").read_text(encoding="utf-8")
+          assert license_text.startswith("MIT License\n"), "Missing MIT license heading"
+          assert "Permission is hereby granted" in license_text, "Missing license grant"
+          assert 'THE SOFTWARE IS PROVIDED "AS IS"' in license_text, "Missing disclaimer"
+          assert "[MIT License](LICENSE)" in readme, "README must link to the license"
+          for target in re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", readme):
+              ref = urlsplit(target)
+              if ref.scheme or ref.netloc or not ref.path:
+                  continue
+              path = (root / unquote(ref.path)).resolve()
+              assert path.is_relative_to(root), f"Link escapes repository: {target}"
+              assert path.exists(), f"Broken README link: {target}"
+          print("License and README links: PASS")
+          PY
