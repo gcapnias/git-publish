@@ -183,6 +183,10 @@ internal static class Git
     internal static Task<Result> RunIsolatedAsync(string directory, string objects, string alternate, params string[] arguments)
         => RunCoreAsync(directory, null, false, arguments, objects: objects, alternate: alternate);
 
+    // Only the copied index in owned scratch may be used for isolated write-tree.
+    internal static Task<Result> RunIsolatedIndexAsync(string directory, string objects, string alternate, string copiedIndex, params string[] arguments)
+        => RunCoreAsync(directory, null, false, arguments, objects: objects, alternate: alternate, isolatedIndex: copiedIndex);
+
     // Git parses alternates as a platform-delimited list. C-style quoting
     // represents one path regardless of delimiters, quotes or backslashes.
     internal static string QuoteAlternatePath(string path)
@@ -200,7 +204,7 @@ internal static class Git
     }
 
     private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, bool hookIndex, string[] arguments,
-        string? input = null, string? objects = null, string? alternate = null)
+        string? input = null, string? objects = null, string? alternate = null, string? isolatedIndex = null)
     {
         var info = new ProcessStartInfo
         {
@@ -220,6 +224,7 @@ internal static class Git
             info.Environment.Remove(key);
         if (hookIndex && Environment.GetEnvironmentVariable("GIT_INDEX_FILE") is string index)
             info.Environment["GIT_INDEX_FILE"] = index;
+        if (isolatedIndex is not null) info.Environment["GIT_INDEX_FILE"] = isolatedIndex;
         // Validation must use committed objects, never repository-local replacement bytes.
         if(objects is not null)
         {

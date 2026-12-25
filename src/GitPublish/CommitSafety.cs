@@ -256,38 +256,71 @@ internal static class CommitSafety
         }
         return priv&&pub?"mixed":priv?"private":pub?"public":"empty";
     }
+    private static async Task<string> CleanMergeClassification(Context c,string first,string second,string? expectedTree,string? indexPath=null)
+    {
+        // Recompute in a disposable object database; never write merge objects into the corporate repository.
+        var custom=await Git.RunAsync(c.Root,"config","--get-regexp","^merge\\..*\\.driver$");
+        if(custom.ExitCode!=1)return "unsupported-merge-driver";
+        await Initialization.ValidateScratchRoot(c.Root);
+        string scratch=Directory.CreateTempSubdirectory("gitpublish-merge-").FullName;
+        bool retain=false;
+        try
+        {
+            string objects=Path.Combine(scratch,"objects");
+            Directory.CreateDirectory(objects);
+            string alternate=Path.Combine(c.Common,"objects");
+            var computed=await Git.RunIsolatedAsync(c.Root,objects,alternate,"merge-tree","--write-tree","--no-messages",first,second);
+            string cleanTree=Git.WithoutFinalLf(computed.Output);
+            if(computed.ExitCode!=0||!Oid(cleanTree))return "unsupported-resolved-merge";
+            if(indexPath is not null)
+            {
+                // write-tree can update the index's cache-tree and create objects.
+                // Use a bounded copy of the hook's effective index and owned objects.
+                var info=new FileInfo(indexPath);
+                if(!info.Exists||info.Length>64L*1024*1024)
+                    throw new InitException("Staged merge index is missing or exceeds the 64 MiB limit.");
+                string copied=Path.Combine(scratch,"index");
+                File.Copy(indexPath,copied);
+                var staged=await Git.RunIsolatedIndexAsync(c.Root,objects,alternate,copied,"-c","core.splitIndex=false","write-tree");
+                expectedTree=Git.WithoutFinalLf(staged.Output);
+                if(staged.ExitCode!=0||!Oid(expectedTree))return "unsupported-resolved-merge";
+            }
+            return cleanTree==expectedTree?"private-merge":"unsupported-resolved-merge";
+        }
+        catch(GitTerminationException) {retain=true;throw;}
+        finally
+        {
+            if(!retain)
+            {
+                if(OperatingSystem.IsWindows())
+                    foreach(string file in Directory.EnumerateFiles(scratch,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+                Directory.Delete(scratch,true);
+            }
+        }
+    }
+
     private static async Task<string> Classification(Context c,string commit)
     {
         var parents=(await Initialization.Read(c.Root,"rev-list","--parents","-n","1",commit)).Split(' ');
         if(parents.Length==3)
-        {
-            // Recompute in a disposable object database; never write merge objects into the corporate repository.
-            var custom=await Git.RunAsync(c.Root,"config","--get-regexp","^merge\\..*\\.driver$");
-            if(custom.ExitCode!=1)return "unsupported-merge-driver";
-            await Initialization.ValidateScratchRoot(c.Root);
-            string scratch=Directory.CreateTempSubdirectory("gitpublish-merge-").FullName;
-            bool retain=false;
-            try
-            {
-                var computed=await Git.RunIsolatedAsync(c.Root,scratch,Path.Combine(c.Common,"objects"),"merge-tree","--write-tree","--no-messages",parents[1],parents[2]);
-                string tree=await Initialization.Read(c.Root,"rev-parse",commit+"^{tree}");
-                return computed.ExitCode==0&&Git.WithoutFinalLf(computed.Output)==tree?"private-merge":"unsupported-resolved-merge";
-            }
-            catch(GitTerminationException) {retain=true;throw;}
-            finally
-            {
-                if(!retain)
-                {
-                    if(OperatingSystem.IsWindows())
-                        foreach(string file in Directory.EnumerateFiles(scratch,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
-                    Directory.Delete(scratch,true);
-                }
-            }
-        }
+            return await CleanMergeClassification(c,parents[1],parents[2],await Initialization.Read(c.Root,"rev-parse",commit+"^{tree}"));
         if(parents.Length!=2) return "unsupported-merge-or-root";
         string diff=await Initialization.Require(c.Root,"diff","--name-only","--no-renames","-z",parents[1],commit,"--");
         return Classify(c.Policy,diff.Split('\0',StringSplitOptions.RemoveEmptyEntries));
     }
+
+    private static string ReadMergeHead(Context c,string path)
+    {
+        // Git writes a single LF-terminated object ID for a deferred two-parent merge.
+        // Multiple parents, damaged metadata and conflicting merges remain unsupported.
+        if(new FileInfo(path).Length>c.Head.Length+1)
+            throw new InitException("Only a clean two-parent merge is supported.");
+        string parent=Git.WithoutFinalLf(new UTF8Encoding(false,true).GetString(File.ReadAllBytes(path)));
+        if(!Oid(parent)||parent.Length!=c.Head.Length||parent==c.Head)
+            throw new InitException("Invalid or unsupported merge parent.");
+        return parent;
+    }
+
     private static async Task<Dictionary<string,string>> ReadNotes(Context c,string? tip)
     {
         var result=new Dictionary<string,string>(StringComparer.Ordinal);
@@ -451,16 +484,16 @@ internal static class CommitSafety
         switch(name)
         {
             case "pre-commit":
-                if(File.Exists(Path.Combine(c.GitDir,"MERGE_HEAD")))throw new InitException("Manually resolved merge requires review.");
-                goto case "pre-merge-commit";
             case "pre-merge-commit":
+                string mergeHeadPath=Path.Combine(c.GitDir,"MERGE_HEAD");
+                string? deferredParent=name=="pre-commit"&&File.Exists(mergeHeadPath)?ReadMergeHead(c,mergeHeadPath):null;
                 var r=await Git.RunIndexAsync(c.Root,"diff","--cached","--name-only","--no-renames","-z","HEAD","--");
                 if(r.ExitCode!=0)throw new InitException("Cannot read staged index.");
                 var kind=Classify(c.Policy,r.Output.Split('\0',StringSplitOptions.RemoveEmptyEntries));
-                if(name=="pre-commit"&&kind is not ("private" or "public") &&
+                if(name=="pre-commit"&&deferredParent is null&&kind is not ("private" or "public") &&
                     !(kind=="empty"&&((await Classification(c,c.Head)) is "private" or "public" or "private-merge")))
                     throw new InitException("Separate private/public changes; empty or policy changes require review.");
-                if(name=="pre-merge-commit"&&kind=="policy-change")throw new InitException("Policy changes require review.");
+                if((name=="pre-merge-commit"||deferredParent is not null)&&kind=="policy-change")throw new InitException("Policy changes require review.");
                 var staged=await Git.RunIndexAsync(c.Root,"ls-files","--stage","-z");
                 if(staged.ExitCode!=0)throw new InitException("Cannot inspect staged index.");
                 var stagedBlobs=new HashSet<string>(StringComparer.Ordinal);
@@ -473,6 +506,18 @@ internal static class CommitSafety
                     if(fields.Length!=3||fields[0]!="100644"||fields[2]!="0"||!Oid(fields[1]))throw new InitException("Unsupported staged entry.");
                     Initialization.ValidatePathPrefixes(path,folded);
                     if(!c.Policy.IsProtected(path))await SecretScanner.Validate(c.Common,c.Root,new(fields[0],fields[1]),stagedBlobs);
+                }
+                if(deferredParent is not null)
+                {
+                    var effective=await Git.RunIndexAsync(c.Root,"rev-parse","--path-format=absolute","--git-path","index");
+                    string indexPath=Git.WithoutFinalLf(effective.Output);
+                    if(effective.ExitCode!=0||!Path.IsPathFullyQualified(indexPath)||
+                        await CleanMergeClassification(c,c.Head,deferredParent,null,indexPath)!="private-merge")
+                        throw new InitException("Manually resolved or modified merge requires review.");
+                    var recheck=await Git.RunIndexAsync(c.Root,"ls-files","--stage","-z");
+                    if(recheck.ExitCode!=0||recheck.Output!=staged.Output||await Ref(c.Root,"HEAD")!=c.Head||
+                        !File.Exists(mergeHeadPath)||ReadMergeHead(c,mergeHeadPath)!=deferredParent)
+                        throw new InitException("Staged merge changed during verification; retry.");
                 }
                 return 0;
             case "post-commit":

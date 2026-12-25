@@ -90,6 +90,55 @@ def worktrees(root):
     assert hook.read_bytes()==user and not (corp/".git/hooks/pre-commit.gitpublish-user").exists()
     print("M2.1 worktrees, hook chaining, amend, rebase and clean merge: PASS",flush=True)
 
+def deferred_merges(root):
+    # #38: a native deferred merge is not inherently a conflict resolution.
+    corp,private,public=fixture(root,"shared")
+    initialize(corp,public);gp(corp,"hooks","install")
+    git(corp,"switch","-c","feature")
+    commit(corp,".claude/feature.txt",b"private feature\n","Private feature")
+    feature=commit(corp,"feature.txt",b"public feature\n","Public feature")
+    git(corp,"switch","main")
+    main=commit(corp,"main.txt",b"public main\n","Public main")
+    git(corp,"merge","--no-ff","--no-commit","feature")
+    assert git(corp,"rev-parse","HEAD")==main
+    assert (corp/".git/MERGE_HEAD").read_text().strip()==feature
+    assert set(git(corp,"diff","--cached","--name-only").splitlines())=={".claude/feature.txt","feature.txt"}
+    # Extra staged edits are not part of the clean recomputation.
+    write(corp,"extra.txt",b"not in clean merge\n")
+    git(corp,"add","extra.txt")
+    git(corp,"commit","-m","Modified merge",ok=False)
+    assert git(corp,"rev-parse","HEAD")==main and (corp/".git/MERGE_HEAD").exists()
+    git(corp,"reset","HEAD","--","extra.txt");(corp/"extra.txt").unlink()
+    git(corp,"commit","-m","Deferred clean merge")
+    result=git(corp,"rev-parse","HEAD")
+    assert git(corp,"show","-s","--format=%P",result)==main+" "+feature
+    notes(corp,result)
+    verify=gp(corp,"verify")
+    assert verify["ok"] and verify["commits"][-1]["classification"]=="private-merge"
+    # A true conflict is still rejected even after the index has been resolved.
+    git(corp,"switch","-c","conflict")
+    commit(corp,"product.txt",b"feature conflicting change\n","Feature conflict")
+    git(corp,"switch","main")
+    before=commit(corp,"product.txt",b"main conflicting change\n","Main conflict")
+    git(corp,"merge","--no-ff","--no-commit","conflict",ok=False)
+    assert (corp/".git/MERGE_HEAD").exists()
+    write(corp,"product.txt",b"manually resolved text\n");git(corp,"add","product.txt")
+    git(corp,"commit","-m","Manual resolution",ok=False)
+    assert git(corp,"rev-parse","HEAD")==before and (corp/".git/MERGE_HEAD").exists()
+    git(corp,"merge","--abort")
+    assert gp(corp,"verify")["ok"]
+    # Even a conflict-free octopus merge is outside the two-parent contract.
+    for branch in ("octopus-a","octopus-b"):
+        git(corp,"switch","-c",branch,"main")
+        commit(corp,branch+".txt",b"separate public change\n",branch)
+        git(corp,"switch","main")
+    git(corp,"merge","--no-ff","--no-commit","octopus-a","octopus-b")
+    assert len((corp/".git/MERGE_HEAD").read_text().splitlines())==2
+    git(corp,"commit","-m","Deferred octopus",ok=False)
+    assert git(corp,"rev-parse","HEAD")==before
+    git(corp,"merge","--abort")
+    print("M2.1 deferred clean merge accepted; modified, conflicting and octopus merges refused: PASS",flush=True)
+
 def independent(root):
     corp,private,public=fixture(root,"shared")
     second=root/"developer two"
@@ -195,6 +244,7 @@ def main():
         # #36: cover the actual platform alternate-list delimiter, plus quotes
         # and a literal backslash on Unix (not valid Windows filename characters).
         worktrees(root/("worktrees"+os.pathsep+('team"quote\\path' if os.name!="nt" else "team path")))
+        deferred_merges(root/"deferred merges")
         independent(root/"developers")
         note_limits(root/"notes-limits")
         if len(sys.argv)>1:scanning(root/"scanner",Path(sys.argv[1]).resolve())
