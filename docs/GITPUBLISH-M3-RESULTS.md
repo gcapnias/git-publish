@@ -50,6 +50,12 @@ This milestone retains the reviewed M2.1 JSON schema, exact note/blob validation
 - #45: before an applicable preview or approval, calculate exact `ls-tree -r -z` UTF-8 record bytes for projected materialized trees using the same 8,000,000-byte output ceiling as Git. Regression constructs a public tree 20 bytes below the ceiling whose private integration would exceed it.
 - #46: reserve space for one new canonical private note using the repository's object ID width and the same count/byte validation used by actual note writes. Regression fills a valid flat note tree to capacity, verifies a no-op still works, and refuses release/import without changing refs/index or leaving a recovery intent.
 
+## Fourth PR #39 review corrections
+
+- #47: inspect the validated corporate note map against all incoming public ancestors before planning and recheck a newly minted canonical object before intent. An incoming object with a private note is rejected even if it is locally present but not reachable from HEAD.
+- #48: reject effective nonempty initialized-branch merge options and signature-verification requirements before accepting an operation. The controlled unsigned integration does not silently bypass user policy. Regressions exercise global configuration and refusal of stale approval.
+- #49: check all untracked paths, including ignored files, against newly introduced or changed integration files using case-insensitive exact and directory-prefix checks. Recheck immediately before the recovery intent. Regressions cover exact and both prefix collision directions, approval after ignored data is created, and successful import retaining an unrelated ignored sibling.
+
 ## Acceptance
 
 `tests/product/test_sync.py` tests disposable local bare remotes, canonical ID equality across object stores, exact protected context preservation, private notes and native private push, repeated release after simulated public push and import, native non-overlapping same-file merge, conflict refusal and unchanged refs/index, empty public root, unrelated baseline adoption, stale approval, nested eligible file rename, exact protected-blob copy, unsafe historical public paths/metadata, accepted-checkpoint reset and a synthetic interrupted-intent refusal. Git object checks assert private commits and protected blobs are absent from the isolated/public stores. Prior M0–M2.1 suites remain in the matrix.

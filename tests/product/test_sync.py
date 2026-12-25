@@ -377,6 +377,90 @@ def byte_limits(root):
     unchanged_rejection(corp,private,public,"import","Canonical note tree exceeds the Git output byte limit")
     print("M3 projected UTF-8 integration tree and canonical note capacity: PASS",flush=True)
 
+def planning_guards(root):
+    root.mkdir()
+    # A note may refer to a public object already fetched but not in HEAD.
+    # Check all incoming ancestors, not just the tip.
+    corp,private,public=fixture(root/"public-notes","shared")
+    initialize(corp,public)
+    client=client_clone(root/"public-notes",public)
+    earlier=commit(client,"client-one.txt",b"client one\n","First incoming commit")
+    tip=commit(client,"client-two.txt",b"client two\n","Second incoming commit")
+    git(client,"push","origin","main")
+    plan=preview(corp,"import")
+    git(corp,"fetch","--no-tags","--no-write-fetch-head",str(public),"refs/heads/main")
+    assert exists(corp,earlier) and exists(corp,tip)
+    git(corp,"merge-base","--is-ancestor",earlier,"HEAD",ok=False)
+    git(corp,"notes","--ref=gitpublish","add","-m","Private",earlier)
+    assert gp(corp,"verify")["ok"]
+    unchanged_rejection(corp,private,public,"import","Incoming public history carries a private note")
+    before=immutable(corp,private,public)
+    result=gp(corp,"import","--approve",plan["planId"],code=4)
+    assert "Incoming public history carries a private note" in result["error"]
+    assert immutable(corp,private,public)==before
+    assert not (corp/".git/gitpublish/sync.pending.json").exists()
+    git(corp,"notes","--ref=gitpublish","remove",earlier)
+    assert preview(corp,"import")["canApply"]
+
+    # Real effective global settings (outside the approved repository config)
+    # must be refused without changing the user policy or writing an intent.
+    corp,private,public=fixture(root/"merge-policy","shared")
+    initialize(corp,public)
+    commit(corp,"local.txt",b"new product\n","Local change")
+    config,env=isolated_global(root/"merge-policy")
+    plan=gp_env(corp,env,"release","--dry-run")
+    for key,value,error in [("branch.main.mergeOptions","--squash","branch mergeOptions"),
+                            ("merge.verifySignatures","true","merge.verifySignatures")]:
+        global_setting(config,key,value)
+        assert run(["git","config","--get",key],cwd=corp,env=env).strip()==value
+        approved_config=config.read_bytes()
+        before=immutable(corp,private,public)
+        for args in [("--dry-run",),("--approve",plan["planId"])]:
+            result=gp_env(corp,env,"release",*args,code=4)
+            assert error in result["error"],result
+            assert immutable(corp,private,public)==before
+            assert config.read_bytes()==approved_config
+            assert not (corp/".git/gitpublish/sync.pending.json").exists()
+        subprocess.run(["git","config","--file",str(config),"--unset-all",key],check=True,timeout=30)
+    global_setting(config,"branch.main.mergeOptions","")
+    global_setting(config,"merge.verifySignatures","false")
+    assert gp_env(corp,env,"release","--dry-run")["canApply"]
+
+    # Ignore rules belong to the corporate checkout, not the public tree.
+    # Exercise exact collisions, each file/directory prefix direction, and
+    # a collision introduced after the user approved a clean plan.
+    corp,private,public=fixture(root/"ignored-paths","shared")
+    initialize(corp,public)
+    with (corp/".git/info/exclude").open("ab") as f:
+        f.write(b"\n/ignored/\n")
+    client=client_clone(root/"ignored-paths",public)
+    commit(client,"ignored/new.txt",b"public addition\n","Incoming filename")
+    commit(client,"ignored/block",b"public file\n","Incoming file replaces directory")
+    commit(client,"ignored/prefix/file.txt",b"public child\n","Incoming directory replaces file")
+    git(client,"push","origin","main")
+    write(corp,"ignored/unrelated.txt",b"local ignored data\n")
+    assert git(corp,"status","--porcelain")==""
+    plan=preview(corp,"import")
+    expected="Projected integration would overwrite an ignored or untracked worktree path"
+    for path in ["ignored/new.txt","ignored/block/child.txt","ignored/prefix"]:
+        write(corp,path,b"local-only ignored data\n")
+        assert git(corp,"status","--porcelain")==""
+        before=immutable(corp,private,public)
+        unchanged_rejection(corp,private,public,"import",expected)
+        result=gp(corp,"import","--approve",plan["planId"],code=4)
+        assert expected in result["error"],result
+        assert immutable(corp,private,public)==before
+        assert (corp/path).read_bytes()==b"local-only ignored data\n"
+        assert not (corp/".git/gitpublish/sync.pending.json").exists()
+        (corp/path).unlink()
+        if path=="ignored/block/child.txt":
+            (corp/"ignored/block").rmdir()
+    result=approve(corp,"import",preview(corp,"import"))
+    assert result["applied"] and gp(corp,"verify")["ok"]
+    assert (corp/"ignored/unrelated.txt").read_bytes()==b"local ignored data\n"
+    assert (corp/"ignored/new.txt").read_bytes()==b"public addition\n"
+    print("M3 incoming note, effective merge policy and ignored path preflight: PASS",flush=True)
+
 def scanner_cases(root,scanner):
     corp,private,public=fixture(root,"shared")
     initialize(corp,public);gp(corp,"hooks","install")
@@ -435,6 +519,7 @@ def main():
         root=Path(temp);shared(root/"shared");initial(root/"empty","empty");initial(root/"unrelated","unrelated");refusals(root/"refusals")
         budgets(root/"budgets")
         byte_limits(root/"byte-limits")
+        planning_guards(root/"planning-guards")
         if len(sys.argv)>1:scanner_cases(root/"scanner",Path(sys.argv[1]).resolve())
         else:print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()

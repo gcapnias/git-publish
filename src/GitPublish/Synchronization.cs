@@ -90,8 +90,11 @@ internal static class Synchronization
                 if(history.Length+2>CommitSafety.CommitScanLimit)
                     throw new InitException("Projected corporate commit scan limit exceeded.");
             }
+            string? notes=await CommitSafety.Ref(c.Root,"refs/notes/gitpublish");
             var verified=await CommitSafety.Verify(c,false);
             if(!verified.Ok)throw new InitException("Corporate verification failed; resolve notes or commit classification first.");
+            if(await CommitSafety.Ref(c.Root,"refs/notes/gitpublish")!=notes)
+                throw new InitException("Notes changed during verification; rerun preview.");
             await Initialization.ValidateScratchRoot(c.Root);
             string scratch=Directory.CreateTempSubdirectory("gitpublish-sync-").FullName;
             bool retainScratch=false;
@@ -104,7 +107,6 @@ internal static class Synchronization
                     throw new InitException("Upstream differs from the accepted checkpoint. Import first or resolve pending publication.");
                 if(cmd=="import"&&checkpoint.PublicHead is not null&&remote is null)
                     throw new InitException("Upstream branch disappeared; review required.");
-                string? notes=await CommitSafety.Ref(c.Root,"refs/notes/gitpublish");
                 string isolated=Path.Combine(scratch,"public");
                 await ClonePublic(c,scratch,isolated,url,remote);
                 if(checkpoint.PublicHead is not null&&remote!=checkpoint.PublicHead&&
@@ -112,6 +114,11 @@ internal static class Synchronization
                     throw new InitException("Upstream history is not a fast-forward of the accepted checkpoint.");
                 var incoming=remote is null?new Dictionary<string,Initialization.Entry>(StringComparer.Ordinal):await Initialization.Tree(isolated,remote);
                 var publicHistory=remote is null?Array.Empty<string>():await History(isolated,remote);
+                var privateNotes=await CommitSafety.ReadNotes(c,notes);
+                // Public history must not carry a private classification, including
+                // objects already in the corporate store but not reachable from HEAD.
+                if(publicHistory.Any(privateNotes.ContainsKey))
+                    throw new InitException("Incoming public history carries a private note.");
                 bool already=remote is not null&&(await Git.RunAsync(c.Root,"merge-base","--is-ancestor",remote,c.Head)).ExitCode==0;
                 bool noChange=cmd=="release"?Changed(incoming,eligible).Count==0&&remote is not null:remote==checkpoint.PublicHead&&already;
                 // Unrelated matching baseline can be adopted through import, without manufacturing an empty release.
@@ -169,7 +176,8 @@ internal static class Synchronization
                     Initialization.ValidateTreeOutputSize(integrated,"Projected corporate tree exceeds the Git output byte limit.");
                     if(cmd=="release")
                         Initialization.ValidateTreeOutputSize(target,"Projected public tree exceeds the Git output byte limit.");
-                    await CommitSafety.ReserveIntegrationNote(c,notes);
+                    CommitSafety.ReserveIntegrationNote(c,privateNotes);
+                    await CheckWorktreeCollisions(c,privateTree,integrated);
                 }
                 string id=Initialization.Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
                 {
@@ -205,8 +213,13 @@ internal static class Synchronization
                     await ScanPublic(c,isolated,canonical);
                 }
                 else canonical=remote!;
+                // A just-created canonical object can also coincide with a note target.
+                // Recheck the approved notes ref and local ignored paths before intent.
+                if(privateNotes.ContainsKey(canonical))
+                    throw new InitException("Incoming public history carries a private note.");
                 // Inbound fetch is from a public-only store, never from corporate to public.
                 await Recheck(c,checkpoint,url,remote,notes,scratch);
+                await CheckWorktreeCollisions(c,privateTree,integrated);
                 WriteNew(Meta(c,"sync.pending.json"),new {plan=id,operation=cmd,privateHead=c.Head,publicHead=checkpoint.PublicHead,canonical,remote,notes,scratch});
                 retainScratch=true;
                 await Initialization.Require(c.Root,"fetch","--no-tags","--no-write-fetch-head","--",isolated,RefName(c));
@@ -266,11 +279,53 @@ internal static class Synchronization
             result.Output[..^1].Split('\0').Any(key=>!AllowedLfsKey(key)))
             throw new InitException(error);
     }
+    private static async Task CheckMergePolicy(CommitSafety.Context c)
+    {
+        // Git consults branch merge options even when --ff-only is supplied.
+        // Do not silently override an administrator's signing policy.
+        var options=await Git.RunAsync(c.Root,"config","--null","--get-all","branch."+c.Branch+".mergeOptions");
+        if(!(options.ExitCode==1&&options.Output.Length==0)&&
+            (options.ExitCode!=0||!options.Output.EndsWith('\0')||options.Output.Split('\0').Any(value=>value.Length!=0)))
+            throw new InitException("Configured branch mergeOptions require review before synchronization.");
+        var signatures=await Git.RunAsync(c.Root,"config","--type=bool","--get","merge.verifySignatures");
+        if(!(signatures.ExitCode==1&&signatures.Output.Length==0)&&
+            (signatures.ExitCode!=0||Git.WithoutFinalLf(signatures.Output)!="false"))
+            throw new InitException("Configured merge.verifySignatures is incompatible with unsigned private integration.");
+    }
+
+    private static async Task CheckWorktreeCollisions(CommitSafety.Context c,
+        Dictionary<string,Initialization.Entry> current,Dictionary<string,Initialization.Entry> projected)
+    {
+        // Check only files the controlled merge would introduce or change.
+        // An ordinary ignored sibling can coexist with a new tracked file.
+        var files=Changed(current,projected).Where(projected.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if(files.Count==0)return;
+        var parents=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(string file in files)
+            for(int slash=file.IndexOf('/');slash>=0;slash=file.IndexOf('/',slash+1))
+                parents.Add(file[..slash]);
+        // Deliberately omit --exclude-standard so Git lists ignored files too.
+        // Nested repositories reported as directory entries are opaque blockers.
+        var result=await Git.RunAsync(c.Root,"ls-files","--others","-z","--");
+        if(result.ExitCode!=0||result.Output.Length!=0&&!result.Output.EndsWith('\0'))
+            throw new InitException("Cannot inspect untracked and ignored worktree paths.");
+        foreach(string raw in result.Output.Split('\0',StringSplitOptions.RemoveEmptyEntries))
+        {
+            string path=raw.TrimEnd('/');
+            bool collision=files.Contains(path)||parents.Contains(path);
+            for(int slash=path.IndexOf('/');!collision&&slash>=0;slash=path.IndexOf('/',slash+1))
+                collision=files.Contains(path[..slash]);
+            if(collision)
+                throw new InitException("Projected integration would overwrite an ignored or untracked worktree path.");
+        }
+    }
+
     private static async Task Clean(CommitSafety.Context c)
     {
         if(c.Branch!=c.State.Branch)throw new InitException("M3 synchronization is limited to the initialized branch.");
         // Check before status: status may execute a configured clean/process filter.
         await CheckConfiguration(c.Root,"^("+FilterPattern+")$","External filters or merge drivers require review.");
+        await CheckMergePolicy(c);
         if((await Initialization.Read(c.Root,[..DisabledLfs,"status","--porcelain=v1","--untracked-files=all","--ignore-submodules=none"])).Length!=0)
             throw new InitException("Synchronization requires a clean working tree.");
         foreach(string marker in new[]{"MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"})

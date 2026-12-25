@@ -325,7 +325,7 @@ internal static class CommitSafety
         return parent;
     }
 
-    private static async Task<Dictionary<string,string>> ReadNotes(Context c,string? tip)
+    internal static async Task<Dictionary<string,string>> ReadNotes(Context c,string? tip)
     {
         var result=new Dictionary<string,string>(StringComparer.Ordinal);
         if(tip is null)return result;
@@ -489,11 +489,8 @@ internal static class CommitSafety
             if(bytes>Git.StdoutLimit)throw new InitException("Canonical note tree exceeds the Git output byte limit.");
         }
     }
-    internal static async Task ReserveIntegrationNote(Context c,string? current)
-    {
-        var map=await ReadNotes(c,current);
-        ValidateNoteCapacity(map,c.Head.Length);
-    }
+    internal static void ReserveIntegrationNote(Context c,Dictionary<string,string> map)
+        => ValidateNoteCapacity(map,c.Head.Length);
     private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
     {
         // Use the identical capacity calculation as synchronization preview.
