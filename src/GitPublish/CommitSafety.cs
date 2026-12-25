@@ -416,7 +416,7 @@ internal static class CommitSafety
                 kind=await Synchronization.ValidateReceipt(c,receipt,knownPublic)?"private-integration":"unsupported-integration";
             else if(knownPublic.Contains(commit))kind="canonical-public";
             else kind=await Classification(c,commit);
-            if(kind=="public"&&SecretScanner.Configured(c.Common))await SecretScanner.ValidateText(c.Common,await Initialization.Require(c.Root,"show","-s","--format=%B",commit));
+            if(kind=="public"&&SecretScanner.Configured(c.Common))await SecretScanner.ValidateText(c.Common,await Initialization.Require(c.Root,"show","-s","--encoding=UTF-8","--format=%B",commit));
             string? err=null;
             if(kind is not ("private" or "public" or "private-merge" or "private-integration" or "canonical-public"))err="unsupported-classification";
             else if(notes.TryGetValue(commit,out string? note))
@@ -499,7 +499,7 @@ internal static class CommitSafety
         string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>prefix+x.Value+"\t"+x.Key+"\n"));
         var tree=await Git.RunInputAsync(c.Root,input,"mktree");
         if(tree.ExitCode!=0||!Oid(Git.WithoutFinalLf(tree.Output)))throw new InitException("Cannot build note tree.");
-        var args=new List<string>{"commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
+        var args=new List<string>{"-c","i18n.commitEncoding=UTF-8","commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
         if(current is not null)args.AddRange(["-p",current]);
         if(incoming is not null)args.AddRange(["-p",incoming]);
         string next=await Initialization.Read(c.Root,args.ToArray());

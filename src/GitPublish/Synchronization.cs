@@ -204,7 +204,8 @@ internal static class Synchronization
                     var argsCommit=new List<string>{"-c","user.name=GitPublish","-c","user.email=release@gitpublish.invalid",
                         "-c","author.name=GitPublish","-c","author.email=release@gitpublish.invalid",
                         "-c","committer.name=GitPublish","-c","committer.email=release@gitpublish.invalid",
-                        "commit-tree",publicTree,"--no-gpg-sign","-F","-"};
+                        // Input is UTF-8; do not let an inherited encoding mislabel its bytes.
+                        "-c","i18n.commitEncoding=UTF-8","commit-tree",publicTree,"--no-gpg-sign","-F","-"};
                     if(remote is not null)argsCommit.AddRange(["-p",remote]);
                     var r=await Git.RunInputAsync(isolated,message+"\n",argsCommit.ToArray());
                     if(r.ExitCode!=0||!CommitSafety.Oid(Git.WithoutFinalLf(r.Output)))throw new InitException("Cannot create canonical release.",7);
@@ -234,7 +235,7 @@ internal static class Synchronization
                     integrated=Combine(c,privateTree,target);
                 }
                 string tree=await BuildTree(c.Root,integrated);
-                string integration=await Initialization.Read(c.Root,"commit-tree",tree,"-p",c.Head,"-p",canonical,"--no-gpg-sign","-m","GitPublish private integration");
+                string integration=await Initialization.Read(c.Root,"-c","i18n.commitEncoding=UTF-8","commit-tree",tree,"-p",c.Head,"-p",canonical,"--no-gpg-sign","-m","GitPublish private integration");
                 var receipt=new Receipt(integration,c.Head,canonical,checkpoint.PublicHead);
                 await Recheck(c,checkpoint,url,remote,notes,scratch);
                 // Disable hooks only for this controlled fast-forward; explicit verification + note below.

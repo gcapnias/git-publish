@@ -377,6 +377,86 @@ def byte_limits(root):
     unchanged_rejection(corp,private,public,"import","Canonical note tree exceeds the Git output byte limit")
     print("M3 projected UTF-8 integration tree and canonical note capacity: PASS",flush=True)
 
+def encoding_and_receipts(root):
+    corp,private,public=fixture(root,"shared")
+    initialize(corp,public)
+    baseline=ref(corp)
+    parent=commit(corp,"local.txt",b"new product\n","Corporate change")
+    config,env=isolated_global(root)
+    global_setting(config,"i18n.commitEncoding","ISO-8859-1")
+    global_setting(config,"i18n.logOutputEncoding","ISO-8859-1")
+    saved_config=config.read_bytes()
+    assert run(["git","config","--get","i18n.commitEncoding"],cwd=corp,env=env).strip()=="ISO-8859-1"
+    message="Έκδοση 1 — café"
+    plan=gp_env(corp,env,"release","--dry-run","--message",message)
+    released=gp_env(corp,env,"release","--approve",plan["planId"],"--message",message)
+    assert released["applied"]
+    canonical=released["canonicalCommit"]
+    integration=released["integrationCommit"]
+    for repo in [corp,paired(corp)]:
+        raw=subprocess.check_output(["git","cat-file","commit",canonical],cwd=repo,env=env,timeout=30)
+        headers,body=raw.split(b"\n\n",1)
+        assert b"\nencoding " not in headers and body==message.encode("utf-8")+b"\n"
+        displayed=subprocess.check_output(["git","show","-s","--encoding=UTF-8","--format=%B",canonical],
+                                          cwd=repo,env=env,timeout=30)
+        assert displayed.decode("utf-8").rstrip("\n")==message
+    for oid in [integration,git(corp,"rev-parse",NOTES)]:
+        raw=subprocess.check_output(["git","cat-file","commit",oid],cwd=corp,env=env,timeout=30)
+        assert b"\nencoding " not in raw.split(b"\n\n",1)[0]
+    assert config.read_bytes()==saved_config
+    assert gp_env(corp,env,"verify")["ok"]
+    manual_public_push(corp)
+    clean_plan=preview(corp,"release")
+    state=corp/".git/gitpublish/sync.json"
+    original=state.read_bytes()
+    original_note=git(corp,"rev-parse",NOTES)
+    def reject_receipt(oid):
+        before=immutable(corp,private,public)
+        checkpoint=state.read_bytes()
+        result=gp(corp,"verify",code=4)
+        findings=[f for f in result["commits"] if f["commit"]==oid]
+        assert len(findings)==1 and findings[0]["classification"]=="unsupported-integration",result
+        assert findings[0]["error"]=="unsupported-classification"
+        for args in [("--dry-run",),("--approve",clean_plan["planId"])]:
+            rejected=gp(corp,"release",*args,code=4)
+            assert "Corporate verification failed" in rejected["error"],rejected
+            assert immutable(corp,private,public)==before
+            assert state.read_bytes()==checkpoint
+            assert not (corp/".git/gitpublish/sync.pending.json").exists()
+        assert immutable(corp,private,public)==before and state.read_bytes()==checkpoint
+
+    # A syntactically valid but incorrect first parent must be rejected.
+    damaged=json.loads(original)
+    damaged["receipts"][0]["privateParent"]=baseline
+    assert baseline!=parent
+    try:
+        state.write_text(json.dumps(damaged),encoding="utf-8")
+        reject_receipt(integration)
+    finally:
+        state.write_bytes(original)
+    assert gp(corp,"verify")["ok"]
+
+    # Create a reachable, privately noted integration with the exact expected
+    # parent order but a different tree. Only reconstruction detects this.
+    wrong_tree=git(corp,"rev-parse",baseline+"^{tree}")
+    assert wrong_tree!=git(corp,"rev-parse",integration+"^{tree}")
+    forged=git(corp,"-c","i18n.commitEncoding=UTF-8","commit-tree",wrong_tree,
+               "-p",parent,"-p",canonical,"--no-gpg-sign","-m","Synthetic invalid integration")
+    assert git(corp,"rev-list","--parents","-n","1",forged).split()==[forged,parent,canonical]
+    damaged=json.loads(original)
+    damaged["receipts"][0]["merge"]=forged
+    try:
+        git(corp,"reset","--hard",forged)
+        git(corp,"notes","--ref=gitpublish","add","-m","Private",forged)
+        state.write_text(json.dumps(damaged),encoding="utf-8")
+        reject_receipt(forged)
+    finally:
+        state.write_bytes(original)
+        git(corp,"reset","--hard",integration)
+        git(corp,"update-ref",NOTES,original_note)
+    assert gp(corp,"verify")["ok"]
+    print("M3 UTF-8 metadata and receipt parent/tree verification: PASS",flush=True)
+
 def path_component_limits(root):
     # Git plumbing constructs trees without checking out names that exceed
     # filesystem limits. Boundary acceptance is tested through preview only.
@@ -539,7 +619,16 @@ def scanner_cases(root,scanner):
             assert value not in result.stdout and value not in result.stderr
         assert immutable(corp,private,public)==before
         assert not (corp/".git/gitpublish/sync.pending.json").exists()
-    commit(corp,"product.txt",base,"Safe baseline")
+    # Exercise strict UTF-8 message inspection with a real scanner configured,
+    # even when Git's inherited log output encoding is not UTF-8.
+    write(corp,"product.txt",base)
+    git(corp,"add","--","product.txt")
+    git(corp,"-c","i18n.commitEncoding=UTF-8","commit","-m","Safe café baseline")
+    config,encoding_env=isolated_global(root)
+    global_setting(config,"i18n.logOutputEncoding","ISO-8859-1")
+    saved_config=config.read_bytes()
+    assert gp_env(corp,encoding_env,"verify")["ok"]
+    assert config.read_bytes()==saved_config
     commit(corp,"merge.txt",b"one\ntwo\nthree\n","Safe merge baseline")
     refused("release","--message",synthetic)
     first=approve(corp,"release",preview(corp,"release","--message","Scanned release"),"--message","Scanned release")
@@ -569,6 +658,7 @@ def main():
         byte_limits(root/"byte-limits")
         planning_guards(root/"planning-guards")
         path_component_limits(root/"path-components")
+        encoding_and_receipts(root/"encoding-receipts")
         if len(sys.argv)>1:scanner_cases(root/"scanner",Path(sys.argv[1]).resolve())
         else:print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()

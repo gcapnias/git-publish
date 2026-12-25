@@ -60,6 +60,10 @@ This milestone retains the reviewed M2.1 JSON schema, exact note/blob validation
 
 - #50: enforce a conservative 255-byte UTF-8 limit per file or directory component in the shared publication path policy. Plumbing-created upstream trees exercise accepted 255-byte ASCII and Unicode components in preview, rejection at 256 bytes (including a directory and multibyte filename), and refusal of stale approval without changing refs/index or recording recovery intent. This is a portability safeguard, not a guarantee of checkout on every filesystem.
 
+## Final human verification follow-up
+
+- #51: explicitly use UTF-8 for internally created canonical releases, private integration and notes commits, and formatted commit-message inspection. Regressions use effective legacy Git encoding configuration without modifying it, check raw and displayed Unicode messages in both object stores, and exercise scanner verification under legacy log output encoding. Two receipt variants (incorrect first parent and a privately noted integration with correct parents but an unrelated tree) must fail verification and synchronization without changing refs, index, checkpoint or creating an intent.
+
 ## Acceptance
 
 `tests/product/test_sync.py` tests disposable local bare remotes, canonical ID equality across object stores, exact protected context preservation, private notes and native private push, repeated release after simulated public push and import, native non-overlapping same-file merge, conflict refusal and unchanged refs/index, empty public root, unrelated baseline adoption, stale approval, nested eligible file rename, exact protected-blob copy, unsafe historical public paths/metadata, accepted-checkpoint reset and a synthetic interrupted-intent refusal. Git object checks assert private commits and protected blobs are absent from the isolated/public stores. Prior M0–M2.1 suites remain in the matrix.
