@@ -6,6 +6,8 @@ internal static class CommitSafety
     private const string NotesRef = "refs/notes/gitpublish";
     private const string NoteText = "Private\n";
     private const int NoteEntryLimit = 100_000;
+    internal const int CommitScanLimit = 1000;
+    internal const int TreeEntryScanLimit = 250_000;
     private static readonly string[] HookNames = ["pre-commit", "post-commit", "pre-push", "post-rewrite", "pre-merge-commit", "post-merge"];
     private static string LegacyScript(string name) => "#!/bin/sh\n# GitPublish managed hook v1\nexec git publish hook " + name + " \"$@\"\n";
     private static string Script(string name,bool chained)
@@ -19,9 +21,10 @@ internal static class CommitSafety
             return start+"umask 077\ntmp=$(mktemp) || exit 1\ntrap 'rm -f \"$tmp\"' EXIT HUP INT TERM\ncat > \"$tmp\" || exit 1\nif [ -x "+user+" ]; then "+user+" \"$@\" < \"$tmp\" || exit $?; fi\n"+call+" < \"$tmp\"\n";
         return start+"if [ -x "+user+" ]; then "+user+" \"$@\" || exit $?; fi\nexec "+call+"\n";
     }
-    private sealed record Context(string Root, string GitDir, string Common, string? Branch, Initialization.State State, string Head, PublicationPolicy Policy, string Origin);
-    private sealed record Finding(string Commit, string Classification, string? Error);
-    private sealed record Report(bool Ok, bool PublicationReady, string Baseline, string Head, int Repaired, List<Finding> Commits, bool ScannerConfigured);
+    internal sealed record Context(string Root, string GitDir, string Common, string? Branch, Initialization.State State, string Head, PublicationPolicy Policy, string Origin);
+    internal sealed record Finding(string Commit, string Classification, string? Error);
+    internal sealed record Report(bool Ok, bool PublicationReady, string Baseline, string Head, int Repaired, List<Finding> Commits, bool ScannerConfigured,
+        [property:System.Text.Json.Serialization.JsonIgnore] int CorporateTreeEntries);
     public static bool HasManagedHooks(string gitDir) => HookNames.Any(n =>
         File.Exists(Path.Combine(gitDir,"hooks",n)) && File.ReadAllText(Path.Combine(gitDir,"hooks",n)).Contains("# GitPublish managed hook"));
     private static void Print(object value, bool json)
@@ -31,7 +34,7 @@ internal static class CommitSafety
         output["schemaVersion"]=1;
         Console.WriteLine(output.ToJsonString(options));
     }
-    private static bool Oid(string? value) => value is not null && (value.Length is 40 or 64) && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    internal static bool Oid(string? value) => value is not null && (value.Length is 40 or 64) && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
     private static string[] Lines(string s) => s.Split('\n',StringSplitOptions.RemoveEmptyEntries);
 
     public static async Task<int> RunAsync(string[] args)
@@ -110,9 +113,10 @@ internal static class CommitSafety
         if(!File.Exists(Path.Combine(common,"gitpublish","state.json"))) throw new InitException("Initialize first.");
         return (root,gitDir,common);
     }
-    private static async Task<Context> Open(string directory)
+    internal static async Task<Context> Open(string directory,bool allowPending=false)
     {
         var (root,gitDir,common)=await Locate(directory);
+        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete M3 operation; inspect status and preserve state for recovery.",6);
         var state=JsonSerializer.Deserialize<Initialization.State>(File.ReadAllText(Path.Combine(common,"gitpublish","state.json")),
             new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InitException("Invalid pairing state.");
         if(!Oid(state.PrivateHead)||state.PublicHead is not null&&!Oid(state.PublicHead)||
@@ -321,7 +325,7 @@ internal static class CommitSafety
         return parent;
     }
 
-    private static async Task<Dictionary<string,string>> ReadNotes(Context c,string? tip)
+    internal static async Task<Dictionary<string,string>> ReadNotes(Context c,string? tip)
     {
         var result=new Dictionary<string,string>(StringComparer.Ordinal);
         if(tip is null)return result;
@@ -337,7 +341,7 @@ internal static class CommitSafety
         if(result.Count>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
         return result;
     }
-    private static async Task<string?> Ref(string root,string name)
+    internal static async Task<string?> Ref(string root,string name)
     {
         var r=await Git.RunAsync(root,"rev-parse","--verify","--quiet",name);
         if(r.ExitCode==1)return null;
@@ -345,44 +349,54 @@ internal static class CommitSafety
         if(r.ExitCode!=0||!Oid(value))throw new InitException("Cannot resolve ref.");
         return value;
     }
-    private static async Task<Report> Verify(Context c,bool repair)
+    internal static async Task<Report> Verify(Context c,bool repair)
     {
         string? notesTip=await Ref(c.Root,NotesRef);
         var notes=await ReadNotes(c,notesTip);
-        var commits=Lines(await Initialization.Require(c.Root,"rev-list","--max-count=1001","--reverse","--topo-order",c.State.PrivateHead+".."+c.Head));
-        if(commits.Length>1000)throw new InitException("M2 commit scan limit exceeded.");
+        var commits=Lines(await Initialization.Require(c.Root,"rev-list","--max-count="+(CommitScanLimit+1),"--reverse","--topo-order",c.State.PrivateHead+".."+c.Head));
+        if(commits.Length>CommitScanLimit)throw new InitException("M2 commit scan limit exceeded.");
         var findings=new List<Finding>();
         var inspected=new HashSet<string>();
         var protectedBlobs=new HashSet<string>();
         // Avoid retaining every full tree at once. Bound total path inspection per
         // history while preserving the all-history protected-blob check.
-        const int scanEntryLimit=250_000;
         int scanned=0;
         foreach(string commit in new[]{c.State.PrivateHead}.Concat(commits))
         {
             var tree=await Initialization.Tree(c.Root,commit);
             scanned+=tree.Count;
-            if(scanned>scanEntryLimit)throw new InitException("Corporate tree inspection limit exceeded.");
+            if(scanned>TreeEntryScanLimit)throw new InitException("Corporate tree inspection limit exceeded.");
             foreach(var pair in tree)
                 if(c.Policy.IsProtected(pair.Key))protectedBlobs.Add(pair.Value.Oid);
         }
         string pairRoot=Path.Combine(c.Common,"gitpublish","public");
         await Initialization.ValidateIsolation(pairRoot);
-        if(await Ref(pairRoot,"HEAD")!=c.State.PublicHead)
-            throw new InitException("Paired public head changed; M3 integration required.");
-        if(c.State.PublicHead is not null)
+        var sync=Synchronization.Load(c);
+        if(c.Branch==c.State.Branch&&sync.Receipts.Count>0)
         {
-            var publicCommits=Lines(await Initialization.Require(pairRoot,"rev-list","--max-count=1001",c.State.PublicHead));
-            if(publicCommits.Length>1000)throw new InitException("Public history scan limit exceeded.");
+            // Every receipt must be visited by the bounded classification loop below.
+            // A syntactically valid but absent earlier merge must not be silently skipped.
+            var inspectedCommits=commits.ToHashSet(StringComparer.Ordinal);
+            if(sync.Receipts.Any(r=>!inspectedCommits.Contains(r.Merge))||
+                (await Git.RunAsync(c.Root,"merge-base","--is-ancestor",sync.PublicHead!,c.Head)).ExitCode!=0)
+                throw new InitException("Accepted integration is missing from corporate history; review reset or rewrite.");
+        }
+        if(await Ref(pairRoot,"HEAD")!=sync.PublicHead)
+            throw new InitException("Paired public head changed outside an approved operation.");
+        var knownPublic=new HashSet<string>(StringComparer.Ordinal);
+        if(sync.PublicHead is not null)
+        {
+            var publicCommits=Lines(await Initialization.Require(pairRoot,"rev-list","--max-count="+(CommitScanLimit+1),sync.PublicHead));
+            if(publicCommits.Length>CommitScanLimit)throw new InitException("Public history scan limit exceeded.");
             var publicBlobs=new HashSet<string>();
             int scannedPublic=0;
             foreach(string commit in publicCommits)
             {
-                if(SecretScanner.Configured(c.Common))
-                    await SecretScanner.ValidateText(c.Common,await Initialization.Require(pairRoot,"show","-s","--format=%B",commit));
+                knownPublic.Add(commit);
+                await Synchronization.ScanMetadata(c,await Initialization.Require(pairRoot,"cat-file","commit",commit));
                 var tree=await Initialization.Tree(pairRoot,commit);
                 scannedPublic+=tree.Count;
-                if(scannedPublic>scanEntryLimit)throw new InitException("Public tree inspection limit exceeded.");
+                if(scannedPublic>TreeEntryScanLimit)throw new InitException("Public tree inspection limit exceeded.");
                 foreach(var pair in tree)
                 {
                     if(c.Policy.IsProtected(pair.Key)||protectedBlobs.Contains(pair.Value.Oid))
@@ -396,15 +410,20 @@ internal static class CommitSafety
                 await SecretScanner.Validate(c.Common,c.Root,pair.Value,inspected);
         foreach(string commit in commits)
         {
-            string kind=await Classification(c,commit);
-            if(kind=="public"&&SecretScanner.Configured(c.Common))await SecretScanner.ValidateText(c.Common,await Initialization.Require(c.Root,"show","-s","--format=%B",commit));
+            string kind;
+            var receipt=sync.Receipts.SingleOrDefault(r=>r.Merge==commit);
+            if(receipt is not null)
+                kind=await Synchronization.ValidateReceipt(c,receipt,knownPublic)?"private-integration":"unsupported-integration";
+            else if(knownPublic.Contains(commit))kind="canonical-public";
+            else kind=await Classification(c,commit);
+            if(kind=="public"&&SecretScanner.Configured(c.Common))await SecretScanner.ValidateText(c.Common,await Initialization.Require(c.Root,"show","-s","--encoding=UTF-8","--format=%B",commit));
             string? err=null;
-            if(kind is not ("private" or "public" or "private-merge"))err="unsupported-classification";
+            if(kind is not ("private" or "public" or "private-merge" or "private-integration" or "canonical-public"))err="unsupported-classification";
             else if(notes.TryGetValue(commit,out string? note))
             {
-                if(kind is not ("private" or "private-merge")||await Initialization.Blob(c.Root,note,stripBom:false)!=NoteText)err="inconsistent-note";
+                if(kind is not ("private" or "private-merge" or "private-integration")||await Initialization.Blob(c.Root,note,stripBom:false)!=NoteText)err="inconsistent-note";
             }
-            else if(kind is "private" or "private-merge")err="missing-private-note";
+            else if(kind is "private" or "private-merge" or "private-integration")err="missing-private-note";
             // Scan every intermediate eligible tree, not just HEAD.
             foreach(var pair in await Initialization.Tree(c.Root,commit))
                 if(!c.Policy.IsProtected(pair.Key))
@@ -428,9 +447,9 @@ internal static class CommitSafety
                     if(findings[i].Error=="missing-private-note"){findings[i]=findings[i] with {Error=null};repaired++;}
             }
         }
-        return new(findings.All(f=>f.Error is null),false,c.State.PrivateHead,c.Head,repaired,findings,SecretScanner.Configured(c.Common));
+        return new(findings.All(f=>f.Error is null),false,c.State.PrivateHead,c.Head,repaired,findings,SecretScanner.Configured(c.Common),scanned);
     }
-    private static async Task Mark(Context c,string commit)
+    internal static async Task Mark(Context c,string commit)
     {
         // Retry only on a lost compare-and-swap; no note is force-overwritten.
         for(int i=0;i<4;i++)
@@ -455,23 +474,32 @@ internal static class CommitSafety
         }
         if(changed)await WriteNotes(c,map,tip,null);
     }
-    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    private static void ValidateNoteCapacity(Dictionary<string,string> map,int reserveOidLength=0)
     {
-        // The flat canonical tree must remain readable by ReadNotes. Each ls-tree
-        // record has exactly the same bytes as its mktree input row (NUL vs LF).
-        if(map.Count>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
-        const string prefix="100644 blob ";
-        long bytes=0;
+        // Reserve one new integration note using the repository's object-format
+        // width. No hypothetical commit or note blob needs to be written.
+        int reserve=reserveOidLength==0?0:1;
+        if(map.Count+reserve>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
+        string reservedOid=new('0',reserveOidLength);
+        long bytes=reserve==0?0:Initialization.TreeRecordBytes(reservedOid,reservedOid);
         foreach(var pair in map)
         {
             if(!Oid(pair.Key)||!Oid(pair.Value))throw new InitException("Malformed note tree.");
-            bytes+=prefix.Length+pair.Value.Length+1+pair.Key.Length+1;
+            bytes+=Initialization.TreeRecordBytes(pair.Value,pair.Key);
             if(bytes>Git.StdoutLimit)throw new InitException("Canonical note tree exceeds the Git output byte limit.");
         }
+    }
+    internal static void ReserveIntegrationNote(Context c,Dictionary<string,string> map)
+        => ValidateNoteCapacity(map,c.Head.Length);
+    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    {
+        // Use the identical capacity calculation as synchronization preview.
+        ValidateNoteCapacity(map);
+        const string prefix="100644 blob ";
         string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>prefix+x.Value+"\t"+x.Key+"\n"));
         var tree=await Git.RunInputAsync(c.Root,input,"mktree");
         if(tree.ExitCode!=0||!Oid(Git.WithoutFinalLf(tree.Output)))throw new InitException("Cannot build note tree.");
-        var args=new List<string>{"commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
+        var args=new List<string>{"-c","i18n.commitEncoding=UTF-8","commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
         if(current is not null)args.AddRange(["-p",current]);
         if(incoming is not null)args.AddRange(["-p",incoming]);
         string next=await Initialization.Read(c.Root,args.ToArray());

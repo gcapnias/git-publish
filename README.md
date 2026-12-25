@@ -30,7 +30,7 @@ flowchart LR
 
 ## Current status: implementation foundation
 
-The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification; publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
+The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation and reviewed upstream import; automated remote publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -94,6 +94,12 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 `git publish hooks install --chain` explicitly chains existing native Git hooks. Feature branches and linked worktrees descending from the initialized baseline are supported. Clean two-parent merges are independently verified, and concurrent additive private notes can be merged. Configure a trusted local scanner with `git publish scanner configure --executable <absolute-path>`.
 
 - [M2.1 hardening report](docs/GITPUBLISH-M2.1-RESULTS.md)
+
+## M3 — Canonical snapshot and public import
+
+`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. **There is no automated remote publication until M4.**
+
+- [M3 implementation and acceptance report](docs/GITPUBLISH-M3-RESULTS.md)
 
 ## Documents
 

@@ -40,11 +40,11 @@ jobs:
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
-          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.4 GitPublish
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.5 GitPublish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
           $version = git publish --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.4') { throw "Git subcommand did not resolve correctly" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.1.0-alpha.5') { throw "Git subcommand did not resolve correctly" }
           python tests/product/test_verify.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run M2.1 hardening and real scanner tests
@@ -55,4 +55,33 @@ jobs:
           $scanner = python tests/product/install_gitleaks.py (Join-Path $env:RUNNER_TEMP 'gitpublish-scanner')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/product/test_hardening.py $scanner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  synchronization:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
+      - name: Run M3 snapshot and import tests
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'gitpublish-tools'
+          dotnet tool install --tool-path $tools --configfile tests/product/NuGet.Config --version 0.1.0-alpha.5 GitPublish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = $tools + [IO.Path]::PathSeparator + $env:PATH
+          $scanner = python tests/product/install_gitleaks.py (Join-Path $env:RUNNER_TEMP 'gitpublish-scanner')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/product/test_sync.py $scanner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
