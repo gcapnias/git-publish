@@ -2,7 +2,7 @@
 
 GitPublish is an experimental .NET CLI and a set of reproducible feasibility tests for selective, bidirectional Git repository synchronization. It keeps private development history separate from a canonical public product history.
 
-> **Development preview — not production-ready.** The reviewed default branch implements local preparation and import through M3; it does not push a release to upstream. Use disposable, synthetic repositories only. Do not rely on GitPublish as the sole confidentiality or data-loss protection boundary.
+> **Development preview — not production-ready.** The M4 preview adds bounded remote publication and interrupted-operation recovery after reviewed local preparation and import. Use disposable, synthetic repositories only. Do not rely on GitPublish as the sole confidentiality or data-loss protection boundary.
 
 Companies increasingly use coding-agent instructions, skills, commands, architectural decision records, research, and project-specific context alongside their product source code. Those assets should remain private even when the product itself is shared with clients or published.
 
@@ -21,7 +21,7 @@ A private, versioned exclusion file defines which project paths are not eligible
 /.gitpublishignore
 ```
 
-The original feasibility experiments use fixed rules. The reviewed CLI validates a versioned exclusion policy and local pairing; future publication, recovery and multi-developer acceptance still require separate review.
+The original feasibility experiments use fixed rules. The reviewed CLI validates a versioned exclusion policy and local pairing; remote publication has a bounded recovery protocol; production hosting and broader multi-developer acceptance still require separate review.
 
 ```mermaid
 flowchart LR
@@ -30,9 +30,9 @@ flowchart LR
     L <--> O[upstream: client or public remote]
 ```
 
-## Current status: M3 reviewed on `main`
+## Current status: M4 durable remote publication preview
 
-The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation and reviewed upstream import; automated remote publication is not implemented. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
+The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation, reviewed upstream import, and explicit durable remote publication. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -99,7 +99,7 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 
 ## M3 — Canonical snapshot and public import
 
-`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. **There is no automated remote publication until M4.**
+`git publish status`, `git publish diff`, `git publish release --dry-run` and `git publish import --dry-run` inspect synchronization. Use explicit `--approve PLAN-ID` after reviewing the plan; a release prepares a local canonical public commit and integrates its exact object into corporate. Import reconciles upstream history and local product changes. M4 adds a separate reviewed publication step.
 
 - [M3 implementation and acceptance report](docs/GITPUBLISH-M3-RESULTS.md)
 
@@ -127,6 +127,20 @@ Private-only commits receive a note in `refs/notes/gitpublish`; public-only comm
 
 The original product brief is historical; the feasibility plan and actual experiment results reflect the revised architecture. The revised technical specification is the product architecture baseline.
 
+## M4 — Durable release (experimental)
+
+After preparing a release locally:
+
+```powershell
+git publish push --dry-run
+git publish push --approve PLAN-ID
+git publish recover --json
+git publish recover --resume
+```
+
+A private shared claim serializes publishers. The private branch, notes and state advance atomically at `origin`; then the exact canonical public commit advances `upstream` from the isolated store. An interrupted operation retains a local journal and can resume only when all actual refs match an expected stage. Never remove a journal or reset the state branch to clear a claim.
+
+See [M4 implementation and validation status](docs/GITPUBLISH-M4-RESULTS.md). Use disposable remotes until the acceptance gate and hosting protections are complete.
 
 ## License
 

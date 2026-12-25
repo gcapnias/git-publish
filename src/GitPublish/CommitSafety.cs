@@ -69,6 +69,7 @@ internal static class CommitSafety
             if(cmd=="hooks" && action=="uninstall")
             {
                 var (_,_,common)=await Locate(directory);
+                if(File.Exists(Path.Combine(common,"gitpublish","publication.json")))throw new InitException("Publication incomplete; recover before uninstalling hooks.",6);
                 ManageHooks(common,false,false);
                 Print(new {ok=true, installed=false},json);
                 return 0;
@@ -117,6 +118,7 @@ internal static class CommitSafety
     {
         var (root,gitDir,common)=await Locate(directory);
         if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete M3 operation; inspect status and preserve state for recovery.",6);
+        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","publication.json")))throw new InitException("Incomplete publication; use git publish recover.",6);
         var state=JsonSerializer.Deserialize<Initialization.State>(File.ReadAllText(Path.Combine(common,"gitpublish","state.json")),
             new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InitException("Invalid pairing state.");
         if(!Oid(state.PrivateHead)||state.PublicHead is not null&&!Oid(state.PublicHead)||
@@ -569,6 +571,7 @@ internal static class CommitSafety
             case "pre-push":
                 if(c.Branch is null||args.Length!=2||args[0]!="origin"||args[1]!=c.Origin)
                     throw new InitException("Corporate checkout may push only to its private origin.");
+                await Publication.GuardNativePush(c);
                 string? tip=await Ref(c.Root,NotesRef);
                 if(!(await Verify(c,false)).Ok||tip!=await Ref(c.Root,NotesRef))throw new InitException("Verification failed or notes changed; run git publish verify.");
                 bool notesSent=false, branchSent=false;
