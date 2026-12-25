@@ -258,7 +258,7 @@ internal static class Initialization
         throw new InitException("M1 supports absolute local bare paths or HTTPS URLs without embedded credentials.",3);
     }
     private static bool SamePath(string a,string b)=>string.Equals(a,b,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal);
-    private static bool PossiblySameRemote(string a,string b)
+    internal static bool PossiblySameRemote(string a,string b)
     {
         bool localA=Path.IsPathFullyQualified(a),localB=Path.IsPathFullyQualified(b);
         if(localA||localB) return localA&&localB&&SamePath(a,b);
@@ -271,7 +271,7 @@ internal static class Initialization
         }
         return string.Equals(AliasKey(a),AliasKey(b),StringComparison.OrdinalIgnoreCase);
     }
-    private static async Task<string?> Probe(string scratch,string remote,string branch)
+    internal static async Task<string?> Probe(string scratch,string remote,string branch)
     {
         string refs=Git.WithoutFinalLf(await RequirePublic(scratch,"ls-remote","--refs","--",remote));
         if(refs.Length==0) return null;
@@ -360,8 +360,15 @@ internal static class Initialization
 
     internal static async Task ValidateIsolation(string candidate)
     {
-        string gitDir=Path.Combine(candidate,".git");
-        if(!Directory.Exists(gitDir)||File.Exists(Path.Combine(gitDir,"objects","info","alternates"))||
+        string gitDir=Path.Combine(candidate,".git"),objects=Path.Combine(gitDir,"objects");
+        if(!Directory.Exists(gitDir)||!Directory.Exists(objects)||
+            (File.GetAttributes(candidate)&FileAttributes.ReparsePoint)!=0||
+            (File.GetAttributes(gitDir)&FileAttributes.ReparsePoint)!=0||
+            (File.GetAttributes(objects)&FileAttributes.ReparsePoint)!=0||
+            File.Exists(Path.Combine(objects,"info","alternates"))||File.Exists(Path.Combine(objects,"info","http-alternates"))||
+            File.Exists(Path.Combine(gitDir,"info","grafts"))||
+            !SamePath(Path.GetFullPath(await Read(candidate,"rev-parse","--path-format=absolute","--git-common-dir")),Path.GetFullPath(gitDir))||
+            await Read(candidate,"rev-parse","--is-shallow-repository")!="false"||
             await Read(candidate,"remote")!="upstream")
             throw new InitException("Public object isolation failed.");
         // Check the actual store as well as asking clone to reject shallow sources.
@@ -395,6 +402,7 @@ internal static class Initialization
             await RequirePublic(scratch,"clone","--reject-shallow","--no-checkout","--no-local","--no-tags","--origin","upstream","--template=","--",candidate,Path.Combine(stage,"public"));
             string paired=Path.Combine(stage,"public");
             await Require(paired,"remote","set-url","upstream",url);
+            if(plan.PublicHead is null)await Require(paired,"symbolic-ref","HEAD","refs/heads/"+plan.Branch);
             await ValidateIsolation(paired);
             if(await RequireBranch(paired)!=plan.Branch)
                 throw new InitException("Paired public branch changed or is not a branch.");
@@ -437,6 +445,7 @@ internal static class Initialization
         string target=Path.Combine(gitDir,"gitpublish"), config=Path.Combine(gitDir,"config");
         if(!Directory.Exists(target)||(File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)
             throw new InitException("No managed initialization to roll back.");
+        if(File.Exists(Path.Combine(target,"sync.json"))||File.Exists(Path.Combine(target,"sync.pending.json")))throw new InitException("Synchronization exists; rollback requires review.");
         if (CommitSafety.HasManagedHooks(gitDir)) throw new InitException("Uninstall managed hooks before rollback.");
         State s=JsonSerializer.Deserialize<State>(File.ReadAllText(Path.Combine(target,"state.json")),JsonOptions)
             ?? throw new InitException("Invalid initialization state.");
@@ -461,7 +470,7 @@ internal static class Initialization
         }
         finally {locked.Dispose(); if(ownsLock && File.Exists(lockPath)) File.Delete(lockPath);}
     }
-    private static void DeleteOwned(string path)
+    internal static void DeleteOwned(string path)
     {
         for(int attempt=0;;attempt++)
         {
@@ -481,7 +490,7 @@ internal static class Initialization
             { Thread.Sleep(200*(attempt+1)); }
         }
     }
-    private static async Task<string> RequirePublic(string scratch,params string[] args)
+    internal static async Task<string> RequirePublic(string scratch,params string[] args)
     {
         var r=await Git.RunPublicAsync(scratch,args);
         if(r.ExitCode!=0) throw new InitException(args[0]=="clone"
