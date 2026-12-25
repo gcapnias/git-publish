@@ -56,6 +56,10 @@ This milestone retains the reviewed M2.1 JSON schema, exact note/blob validation
 - #48: reject effective nonempty initialized-branch merge options and signature-verification requirements before accepting an operation. The controlled unsigned integration does not silently bypass user policy. Regressions exercise global configuration and refusal of stale approval.
 - #49: check all untracked paths, including ignored files, against newly introduced or changed integration files using case-insensitive exact and directory-prefix checks. Recheck immediately before the recovery intent. Regressions cover exact and both prefix collision directions, approval after ignored data is created, and successful import retaining an unrelated ignored sibling.
 
+## Fifth PR #39 review correction
+
+- #50: enforce a conservative 255-byte UTF-8 limit per file or directory component in the shared publication path policy. Plumbing-created upstream trees exercise accepted 255-byte ASCII and Unicode components in preview, rejection at 256 bytes (including a directory and multibyte filename), and refusal of stale approval without changing refs/index or recording recovery intent. This is a portability safeguard, not a guarantee of checkout on every filesystem.
+
 ## Acceptance
 
 `tests/product/test_sync.py` tests disposable local bare remotes, canonical ID equality across object stores, exact protected context preservation, private notes and native private push, repeated release after simulated public push and import, native non-overlapping same-file merge, conflict refusal and unchanged refs/index, empty public root, unrelated baseline adoption, stale approval, nested eligible file rename, exact protected-blob copy, unsafe historical public paths/metadata, accepted-checkpoint reset and a synthetic interrupted-intent refusal. Git object checks assert private commits and protected blobs are absent from the isolated/public stores. Prior M0–M2.1 suites remain in the matrix.

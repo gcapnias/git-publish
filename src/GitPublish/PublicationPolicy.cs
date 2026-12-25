@@ -36,6 +36,9 @@ internal sealed class PublicationPolicy
             throw new InitException("Unsupported or ambiguous Git path.", 3);
         foreach (var part in path.Split('/'))
         {
+            // Git trees can encode names larger than common filesystem components.
+            if (Encoding.UTF8.GetByteCount(part) > 255)
+                throw new InitException("Git path component exceeds the 255-byte UTF-8 limit.", 3);
             string stem = part.Split('.')[0].ToUpperInvariant();
             if (part is "" or "." or ".." || part.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
                 part.EndsWith('.') || part.EndsWith(' ') ||

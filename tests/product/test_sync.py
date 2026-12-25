@@ -377,6 +377,54 @@ def byte_limits(root):
     unchanged_rejection(corp,private,public,"import","Canonical note tree exceeds the Git output byte limit")
     print("M3 projected UTF-8 integration tree and canonical note capacity: PASS",flush=True)
 
+def path_component_limits(root):
+    # Git plumbing constructs trees without checking out names that exceed
+    # filesystem limits. Boundary acceptance is tested through preview only.
+    corp,private,public=fixture(root,"shared")
+    initialize(corp,public)
+    base=ref(public)
+    blob=git(public,"rev-parse","HEAD:product.txt")
+    old_tree=subprocess.check_output(["git","ls-tree","-z",base],cwd=public,timeout=90)
+    def mktree(rows):
+        return subprocess.check_output(["git","mktree","-z"],cwd=public,input=rows,timeout=90).decode().strip()
+    def row(mode,kind,oid,name):
+        return f"{mode} {kind} {oid}\t{name}\0".encode("utf-8")
+    def publish(rows,parent):
+        tree=mktree(rows)
+        tip=git(public,"-c","user.name=GitPublish Fixture","-c","user.email=fixture@example.invalid",
+                "-c","author.name=GitPublish Fixture","-c","author.email=fixture@example.invalid",
+                "-c","committer.name=GitPublish Fixture","-c","committer.email=fixture@example.invalid",
+                "commit-tree",tree,"-p",parent,"--no-gpg-sign","-m","Path component fixture")
+        git(public,"update-ref","refs/heads/main",tip,ref(public))
+        return tip
+    ascii_limit="a"*255
+    utf8_limit="界"*85
+    assert len(ascii_limit.encode())==len(utf8_limit.encode())==255
+    child=mktree(row("100644","blob",blob,"child.txt"))
+    valid_rows=(old_tree+row("100644","blob",blob,ascii_limit)
+                +row("100644","blob",blob,utf8_limit)
+                +row("040000","tree",child,"d"*255))
+    valid_tip=publish(valid_rows,base)
+    plan=preview(corp,"import")
+    assert plan["canApply"] and set(plan["changedPaths"])=={ascii_limit,utf8_limit,"d"*255+"/child.txt"}
+    expected="Git path component exceeds the 255-byte UTF-8 limit"
+    for mode,kind,oid,name in [
+        ("100644","blob",blob,"b"*256),
+        ("100644","blob",blob,"界"*85+"x"),
+        ("040000","tree",child,"e"*256),
+    ]:
+        assert len(name.encode("utf-8"))==256
+        publish(valid_rows+row(mode,kind,oid,name),valid_tip)
+        unchanged_rejection(corp,private,public,"import",expected,3)
+        before=immutable(corp,private,public)
+        result=gp(corp,"import","--approve",plan["planId"],code=3)
+        assert expected in result["error"],result
+        assert immutable(corp,private,public)==before
+        assert not (corp/".git/gitpublish/sync.pending.json").exists()
+        git(public,"update-ref","refs/heads/main",valid_tip,ref(public))
+    assert preview(corp,"import")["planId"]==plan["planId"]
+    print("M3 UTF-8 path component limits: PASS",flush=True)
+
 def planning_guards(root):
     root.mkdir()
     # A note may refer to a public object already fetched but not in HEAD.
@@ -520,6 +568,7 @@ def main():
         budgets(root/"budgets")
         byte_limits(root/"byte-limits")
         planning_guards(root/"planning-guards")
+        path_component_limits(root/"path-components")
         if len(sys.argv)>1:scanner_cases(root/"scanner",Path(sys.argv[1]).resolve())
         else:print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()
