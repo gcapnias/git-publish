@@ -332,7 +332,12 @@ def byte_limits(root):
     for part in reversed(prefix[1:]):
         tree=mktree(public,f"040000 tree {tree}\t{part}\0".encode())
     tree=mktree(public,old_tree+f"040000 tree {tree}\t{prefix[0]}\0".encode())
-    upstream=git(public,"commit-tree",tree,"-p",base,"-m","Large public tree fixture")
+    # Bare fixtures intentionally have no user identity. Supply a synthetic
+    # identity for this plumbing command without modifying runner-global config.
+    upstream=git(public,"-c","user.name=GitPublish Fixture","-c","user.email=fixture@example.invalid",
+                 "-c","author.name=GitPublish Fixture","-c","author.email=fixture@example.invalid",
+                 "-c","committer.name=GitPublish Fixture","-c","committer.email=fixture@example.invalid",
+                 "commit-tree",tree,"-p",base,"--no-gpg-sign","-m","Large public tree fixture")
     git(public,"update-ref","refs/heads/main",upstream,base)
     actual=subprocess.check_output(["git","ls-tree","-r","-z",upstream],cwd=public,timeout=90)
     assert len(actual)==limit-20 and actual.count(b"\0")==count+1
