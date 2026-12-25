@@ -21,6 +21,24 @@ def approve(corp,action,plan,*args):
 def immutable(corp,private,public):
     return (snapshot(corp),snapshot(private),snapshot(public),snapshot(paired(corp)),
             (corp/".git/config").read_bytes(),(corp/".git/index").read_bytes())
+def isolated_global(root):
+    home=root/"global-config-home"
+    home.mkdir()
+    config=home/".gitconfig"
+    config.touch()
+    # The product strips inherited GIT_* overrides; use actual global config.
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(HOME=str(home),USERPROFILE=str(home),XDG_CONFIG_HOME=str(home/"xdg"))
+    return config,env
+
+def global_setting(config,key,value):
+    subprocess.run(["git","config","--file",str(config),key,value],check=True,timeout=30)
+
+def gp_env(corp,env,*args,code=0):
+    result=json.loads(run(["git","publish",*args,"--json"],cwd=corp,env=env,code=code))
+    assert result["schemaVersion"]==1
+    return result
+
 def manual_public_push(corp):
     # Simulate M4's future public push only within the disposable lab.
     git(paired(corp),"push","upstream","HEAD:refs/heads/main")
@@ -104,6 +122,21 @@ def shared(root):
     assert read(paired(corp),second,"src/renamed.txt")=="nested eligible file"
     git(paired(corp),"show",second+":src/feature.txt",ok=False)
     assert gp(corp,"verify")["ok"]
+    # A missing earlier integration must not be skipped even when the latest receipt is intact.
+    original=state.read_bytes()
+    damaged=json.loads(original)
+    assert len(damaged["receipts"])>=2
+    missing="a"*len(integration)
+    assert not exists(corp,missing)
+    damaged["receipts"][0]["merge"]=missing
+    try:
+        state.write_text(json.dumps(damaged),encoding="utf-8")
+        rejected=gp(corp,"verify",code=4)
+        assert "Accepted integration is missing" in rejected["error"]
+        gp(corp,"release","--dry-run",code=4)
+    finally:
+        state.write_bytes(original)
+    assert gp(corp,"verify")["ok"]
     manual_public_push(corp);assert ref(public)==second and not exists(public,local) and not exists(public,protected)
     # Same-line conflict: no refs, private index or pairing state may change.
     git(client,"pull","--ff-only")
@@ -126,10 +159,19 @@ def initial(root,kind):
         commit(corp,"bom.txt",b"\xef\xbb\xbfBOM public text\n","Eligible UTF-8 BOM")
     before=immutable(corp,private,public)
     if kind=="empty":
-        p=preview(corp,"release")
+        config,env=isolated_global(root)
+        for key,value in {"author.name":"Corporate Author","author.email":"author@corporate.invalid",
+                          "committer.name":"Corporate Committer","committer.email":"committer@corporate.invalid"}.items():
+            global_setting(config,key,value)
+            assert run(["git","config","--get",key],cwd=corp,env=env).strip()==value
+        p=gp_env(corp,env,"release","--dry-run")
         assert p["remoteHead"] is None and immutable(corp,private,public)==before
-        result=approve(corp,"release",p)
+        result=gp_env(corp,env,"release","--approve",p["planId"])
         canonical=result["canonicalCommit"]
+        identity=git(paired(corp),"show","-s","--format=%an%n%ae%n%cn%n%ce",canonical)
+        assert identity.splitlines()==["GitPublish","release@gitpublish.invalid","GitPublish","release@gitpublish.invalid"]
+        metadata=git(paired(corp),"cat-file","commit",canonical)
+        assert "corporate.invalid" not in metadata and "Corporate Author" not in metadata and "Corporate Committer" not in metadata
         assert git(paired(corp),"rev-list","--parents","-n","1",canonical)==canonical
         assert snapshot(public)==""
         blob=git(corp,"rev-parse","HEAD:bom.txt")
@@ -155,6 +197,27 @@ def refusals(root):
     env=dict(os.environ,TMPDIR=unsafe,TMP=unsafe,TEMP=unsafe)
     result=json.loads(run(["git","publish","release","--dry-run","--json"],cwd=corp,code=4,env=env))
     assert "Temporary directory" in result["error"]
+    assert immutable(corp,private,public)==before
+    # Standard LFS keys remain compatible; their values cannot masquerade as keys.
+    config,env=isolated_global(root)
+    global_setting(config,"filter.lfs.clean","cat")
+    global_setting(config,"filter.lfs.smudge","cat")
+    global_setting(config,"filter.lfs.process","")
+    gp_env(corp,env,"release","--dry-run")
+    for key in ("filter.lfs.extra.smudge","filter.lfs.extra.clean","filter.lfs.extra.process"):
+        global_setting(config,key,"cat")
+        rejected=gp_env(corp,env,"release","--dry-run",code=4)
+        assert "External filters" in rejected["error"]
+        subprocess.run(["git","config","--file",str(config),"--unset-all",key],check=True,timeout=30)
+    assert immutable(corp,private,public)==before
+    # The same allowlist applies to the paired store, independently of corporate config.
+    pair_config=paired(corp)/".git/config"
+    original=pair_config.read_bytes()
+    try:
+        git(paired(corp),"config","filter.lfs.extra.smudge","cat")
+        assert "Unexpected public configuration" in gp(corp,"release","--dry-run",code=4)["error"]
+    finally:
+        pair_config.write_bytes(original)
     assert immutable(corp,private,public)==before
     protected=commit(corp,"docs/adr/internal.txt",b"ordinary confidential material\n","Private context")
     commit(corp,"copy.txt",b"ordinary confidential material\n","Accidental copy")

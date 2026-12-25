@@ -34,6 +34,12 @@ The initial M3 implementation also passed both platforms in [run 51106535341](ht
 
 This milestone retains the reviewed M2.1 JSON schema, exact note/blob validation, bounded history scans, and isolated anonymous public transport from M1. Fresh public probes and clones use owned scratch outside the corporate repository, including empty public repositories (object-format negotiation via clone). Regression tests cover lossless UTF-8 BOM transfer, malformed receipt data, invalid options and refusal of a temporary root inside the private checkout. The synchronization matrix is separate from the existing smoke matrix to retain the 20-minute job limit without crowding out previous tests.
 
+## PR #39 review corrections
+
+- #40: require every integration receipt merge on the initialized branch to occur in the bounded inspected history, rather than only testing the latest merge. Regression corrupts an earlier merge ID with the latest receipt intact.
+- #41: explicitly override author and committer names and emails, even when global Git settings provide different identities. Regression tests the actual canonical metadata.
+- #42: allow only exact standard LFS filter keys in NUL-delimited name-only configuration checks, including the paired public store. Reject unsupported filters before inspecting status and disable the permitted LFS filters for status and the controlled merge. Regression covers global nested LFS subsections, paired configuration, and accepted exact keys.
+
 ## Acceptance
 
 `tests/product/test_sync.py` tests disposable local bare remotes, canonical ID equality across object stores, exact protected context preservation, private notes and native private push, repeated release after simulated public push and import, native non-overlapping same-file merge, conflict refusal and unchanged refs/index, empty public root, unrelated baseline adoption, stale approval, nested eligible file rename, exact protected-blob copy, unsafe historical public paths/metadata, accepted-checkpoint reset and a synthetic interrupted-intent refusal. Git object checks assert private commits and protected blobs are absent from the isolated/public stores. Prior M0–M2.1 suites remain in the matrix.

@@ -152,7 +152,11 @@ internal static class Synchronization
                     foreach(var e in eligible.Values.Distinct())
                         await CopyBlob(c.Root,isolated,e.Oid);
                     string publicTree=await BuildTree(isolated,target);
+                    // Git's author.* and committer.* settings take precedence over user.*.
+                    // Override all three identities; inherited GIT_* overrides are already stripped by Git.
                     var argsCommit=new List<string>{"-c","user.name=GitPublish","-c","user.email=release@gitpublish.invalid",
+                        "-c","author.name=GitPublish","-c","author.email=release@gitpublish.invalid",
+                        "-c","committer.name=GitPublish","-c","committer.email=release@gitpublish.invalid",
                         "commit-tree",publicTree,"--no-gpg-sign","-F","-"};
                     if(remote is not null)argsCommit.AddRange(["-p",remote]);
                     var r=await Git.RunInputAsync(isolated,message+"\n",argsCommit.ToArray());
@@ -183,9 +187,8 @@ internal static class Synchronization
                 await Recheck(c,checkpoint,url,remote,notes,scratch);
                 // Disable hooks only for this controlled fast-forward; explicit verification + note below.
                 string emptyHooks=Path.Combine(scratch,"empty-hooks");Directory.CreateDirectory(emptyHooks);
-                await Initialization.Require(c.Root,"-c","core.hooksPath="+emptyHooks,
-                    "-c","filter.lfs.process=","-c","filter.lfs.clean=","-c","filter.lfs.smudge=","-c","filter.lfs.required=false",
-                    "merge","--ff-only","--no-overwrite-ignore",integration);
+                await Initialization.Require(c.Root,["-c","core.hooksPath="+emptyHooks,..DisabledLfs,
+                    "merge","--ff-only","--no-overwrite-ignore",integration]);
                 if(await CommitSafety.Ref(c.Root,"HEAD")!=integration)throw new InitException("Private integration ref changed.",6);
                 await Clean(c with {Head=integration});
                 await CommitSafety.Mark(c with {Head=integration},integration);
@@ -208,22 +211,38 @@ internal static class Synchronization
         {Print(new {ok=false,publicationReady=false,error="Synchronization stopped; inspect local status and preserve any recovery intent."},json);return 4;}
     }
 
+    private static readonly string[] DisabledLfs=["-c","filter.lfs.process=","-c","filter.lfs.clean=",
+        "-c","filter.lfs.smudge=","-c","filter.lfs.required=false"];
+    private const string FilterPattern=@"filter\..*\.(clean|smudge|process)|merge\..*\.driver";
+    private static bool AllowedLfsKey(string key)=>key is "filter.lfs.clean" or "filter.lfs.smudge" or "filter.lfs.process";
+
+    private static async Task CheckConfiguration(string repo,string pattern,string error)
+    {
+        // NUL-delimited names only: values can contain newlines and must not affect
+        // key parsing. Git preserves subsection case; only the exact lfs subsection
+        // is neutralized by DisabledLfs.
+        var result=await Git.RunAsync(repo,"config","--null","--name-only","--get-regexp",pattern);
+        if(result.ExitCode==1&&result.Output.Length==0)return;
+        if(result.ExitCode!=0||!result.Output.EndsWith('\0')||
+            result.Output[..^1].Split('\0').Any(key=>!AllowedLfsKey(key)))
+            throw new InitException(error);
+    }
     private static async Task Clean(CommitSafety.Context c)
     {
         if(c.Branch!=c.State.Branch)throw new InitException("M3 synchronization is limited to the initialized branch.");
-        if((await Initialization.Read(c.Root,"status","--porcelain=v1","--untracked-files=all","--ignore-submodules=none")).Length!=0)
+        // Check before status: status may execute a configured clean/process filter.
+        await CheckConfiguration(c.Root,"^("+FilterPattern+")$","External filters or merge drivers require review.");
+        if((await Initialization.Read(c.Root,[..DisabledLfs,"status","--porcelain=v1","--untracked-files=all","--ignore-submodules=none"])).Length!=0)
             throw new InitException("Synchronization requires a clean working tree.");
         foreach(string marker in new[]{"MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"})
             if(File.Exists(Path.Combine(c.GitDir,marker))||Directory.Exists(Path.Combine(c.GitDir,marker)))
                 throw new InitException("Git operation in progress.");
-        var result=await Git.RunAsync(c.Root,"config","--get-regexp","^(filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver)$");
-        if(result.ExitCode!=1&&(result.ExitCode!=0||Lines(result.Output).Any(line=>!line.StartsWith("filter.lfs.",StringComparison.Ordinal))))
-            throw new InitException("External filters or merge drivers require review.");
     }
     private static async Task<string> PublicUrl(CommitSafety.Context c)
     {
         string pair=Pair(c);
         await Initialization.ValidateIsolation(pair);
+        await CheckConfiguration(pair,@"^(core\.hookspath|url\..*\.(insteadof|pushinsteadof)|include.*\.path|"+FilterPattern+")$","Unexpected public configuration.");
         string url=await Initialization.ReadSingle(c.Root,"remote","get-url","--all","upstream");
         string normalized=await Initialization.NormalizeRemote(c.Root,url);
         if(Initialization.PossiblySameRemote(normalized,await Initialization.NormalizeRemote(c.Root,c.Origin))||
@@ -232,8 +251,6 @@ internal static class Synchronization
             throw new InitException("Public destination identity mismatch.",3);
         if(await Initialization.Read(pair,"symbolic-ref","--quiet","HEAD")!=RefName(c))
             throw new InitException("Paired branch changed.");
-        var custom=await Git.RunAsync(pair,"config","--get-regexp","^(core\\.hookspath|url\\..*\\.(insteadof|pushinsteadof)|include.*\\.path|filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver)$");
-        if(custom.ExitCode!=1&&(custom.ExitCode!=0||Lines(custom.Output).Any(line=>!line.StartsWith("filter.lfs.",StringComparison.Ordinal))))throw new InitException("Unexpected public configuration.");
         if(await Initialization.Read(pair,"rev-parse","--show-object-format")!=await Initialization.Read(c.Root,"rev-parse","--show-object-format"))throw new InitException("Paired object format differs.");
         return normalized;
     }
