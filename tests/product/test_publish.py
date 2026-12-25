@@ -143,6 +143,142 @@ def kill_restart(root):
     assert_published(corp,private,public,result,secret,product)
     print("M4 actual publisher termination and restart: PASS",flush=True)
 
+def delayed_claim_after_termination(root):
+    corp,private,public=fixture(root,"shared")
+    result,secret,product=prepare(corp,public)
+    p=ok(corp,"push","--dry-run")
+    before=(snapshot(private),snapshot(public))
+    # Block an accepting initial claim, not a later private/public push.
+    # A timeout rejects rather than accidentally accepting on test failure.
+    blocker=hook(private,'touch claim-entered\nfor i in $(seq 1 90); do [ ! -f claim-release ] || break; sleep 1; done\n[ -f claim-release ] || exit 1\ntouch claim-finished\nexit 0')
+    executable=shutil.which("git-publish")
+    assert executable is not None
+    proc=subprocess.Popen([executable,"push","--approve",p["planId"],"--json"],cwd=corp,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=os.name!="nt")
+    journal=corp/".git/gitpublish/publication.json"
+    try:
+        until=time.monotonic()+180
+        while not (private/"claim-entered").exists() and proc.poll() is None and time.monotonic()<until:
+            time.sleep(.1)
+        assert (private/"claim-entered").exists(),"publication never entered blocked claim receive"
+        # Kill only the publisher on both platforms: receive-pack must be free
+        # to finish its accepting hook after the caller has disappeared.
+        proc.kill()
+        proc.wait(timeout=30)
+        assert proc.returncode!=0
+        assert before==(snapshot(private),snapshot(public))
+        original=journal.read_bytes()
+        record=json.loads(original)
+        assert record["claimAttempted"] is True
+        pin="refs/gitpublish/publication/"+record["complete"]
+        assert git(corp,"rev-parse",pin)==record["complete"]
+        status=ok(corp,"recover")
+        assert status["stage"]=="before-claim" and status["claimAttempted"] is True
+        failure=fail(corp,"recover","--abandon")
+        assert "attempted claim" in failure["error"].lower(),failure
+        assert journal.read_bytes()==original and git(corp,"rev-parse",pin)==record["complete"]
+        # Old journals without the marker are uncertain too, not unattempted.
+        legacy=dict(record);legacy.pop("claimAttempted")
+        try:
+            journal.write_text(json.dumps(legacy),encoding="utf-8")
+            assert ok(corp,"recover")["claimAttempted"] is True
+            failure=fail(corp,"recover","--abandon")
+            assert "attempted claim" in failure["error"].lower(),failure
+            assert git(corp,"rev-parse",pin)==record["complete"]
+        finally:
+            journal.write_bytes(original)
+        assert before==(snapshot(private),snapshot(public))
+        (private/"claim-release").touch()
+        until=time.monotonic()+70
+        while time.monotonic()<until:
+            if (private/"claim-finished").exists():
+                q=subprocess.run(["git","rev-parse","--verify",STATE],cwd=private,capture_output=True,text=True,timeout=10)
+                if q.returncode==0 and q.stdout.strip()==record["claim"]:
+                    break
+            time.sleep(.1)
+        assert git(private,"rev-parse",STATE)==record["claim"],"delayed accepting claim did not land"
+        assert stage(private)=="claimed"
+        assert journal.read_bytes()==original and git(corp,"rev-parse",pin)==record["complete"]
+        fail(corp,"recover","--abandon")
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait(timeout=30)
+        (private/"claim-release").touch()
+        proc.stdout.close();proc.stderr.close()
+    blocker.unlink()
+    ok(corp,"recover","--resume")
+    assert_published(corp,private,public,result,secret,product)
+    git(corp,"rev-parse","--verify",pin,ok=False)
+    # A rejected attempt against an existing completed state remains uncertain.
+    # An unrelated public ref advance alone cannot fence its original state CAS.
+    prior_state=git(private,"rev-parse",STATE)
+    commit(corp,"next.txt",b"following release\n","Next release")
+    approve(corp,"release",preview(corp,"release"))
+    p=ok(corp,"push","--dry-run")
+    blocker=hook(private,"exit 1")
+    try:
+        fail(corp,"push","--approve",p["planId"])
+    finally:
+        blocker.unlink()
+    record=json.loads(journal.read_bytes());original=journal.read_bytes()
+    assert record["claimAttempted"] is True and record["plan"]["before"]["state"]==prior_state
+    client=client_clone(root,public)
+    commit(client,"client.txt",b"client advance\n","Client advance")
+    git(client,"push","origin","main")
+    assert git(private,"rev-parse",STATE)==prior_state
+    failure=fail(corp,"recover","--abandon")
+    assert "attempted claim" in failure["error"].lower(),failure
+    assert journal.read_bytes()==original
+    assert git(corp,"rev-parse","refs/gitpublish/publication/"+record["complete"])==record["complete"]
+    print("M4 delayed accepting claim cannot outlive abandonment: PASS",flush=True)
+
+def native_push_guard(root):
+    corp,private,public=fixture(root,"shared")
+    other=root/"other"
+    git(root,"clone","--config","core.autocrlf=false",str(private),str(other))
+    git(other,"config","user.name","Other developer");git(other,"config","user.email","other@example.invalid")
+    git(other,"config","commit.gpgsign","false")
+    initialize(other,public);gp(other,"hooks","install")
+    # Use an independently verified feature branch so publication of main
+    # cannot itself cause a non-fast-forward rejection of the peer branch.
+    git(other,"switch","-c","publication-peer")
+    peer=commit(other,".claude/peer.txt",b"PRIVATE_SENTINEL peer\n","Peer private work")
+    assert gp(other,"verify")["ok"]
+    peer_ref="refs/heads/publication-peer"
+    push_args=["git","push","--atomic","origin","HEAD:"+peer_ref,NOTES+":"+NOTES]
+    def blocked():
+        before=(snapshot(private),snapshot(public))
+        q=subprocess.run(push_args,cwd=other,capture_output=True,text=True,timeout=90)
+        assert q.returncode!=0 and "remote publication claim is active" in (q.stdout+q.stderr).lower(),(q.stdout,q.stderr)
+        assert before==(snapshot(private),snapshot(public))
+    result,secret,product=prepare(corp,public)
+    p=ok(corp,"push","--dry-run")
+    blocker=hook(private,'while read old new ref; do [ "$ref" != "refs/notes/gitpublish" ] || exit 1; done\nexit 0')
+    fail(corp,"push","--approve",p["planId"])
+    assert stage(private)=="claimed"
+    blocked()
+    blocker.unlink()
+    blocker=hook(public,"exit 1")
+    fail(corp,"recover","--resume")
+    assert stage(private)=="private-pushed"
+    # The candidate notes must also be a valid fast-forward during both phases.
+    gp(other,"notes","fetch");gp(other,"notes","merge")
+    assert gp(other,"verify")["ok"]
+    blocked()
+    blocker.unlink()
+    ok(corp,"recover","--resume")
+    assert_published(corp,private,public,result,secret,product)
+    before_main=ref(private)
+    before_state=git(private,"rev-parse",STATE)
+    before_public=snapshot(public)
+    assert gp(other,"verify")["ok"]
+    q=subprocess.run(push_args,cwd=other,capture_output=True,text=True,timeout=90)
+    assert q.returncode==0,(q.stdout,q.stderr)
+    assert git(private,"rev-parse",peer_ref)==peer
+    assert git(private,"rev-parse",NOTES)==git(other,"rev-parse",NOTES)
+    assert git(private,"notes","--ref=gitpublish","show",peer)=="Private"
+    assert ref(private)==before_main and git(private,"rev-parse",STATE)==before_state and snapshot(public)==before_public
+    print("M4 native push blocks active claim and permits verified completed-state push: PASS",flush=True)
+
 def race(root):
     corp,private,public=fixture(root,"shared")
     other=root/"other"
@@ -219,6 +355,8 @@ def main():
         root=Path(temp)
         atomic_and_retry(root/"atomic")
         kill_restart(root/"kill")
+        delayed_claim_after_termination(root/"delayed-claim")
+        native_push_guard(root/"native-guard")
         race(root/"race")
         external_conflict(root/"client")
         reviewed_m3_boundary(root/"reviewed-m3")
