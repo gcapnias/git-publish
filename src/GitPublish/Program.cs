@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.3";
+    internal const string Version = "0.1.0-alpha.4";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -19,11 +19,13 @@ internal static class Cli
                git publish init --upstream <url> --approve <plan-id> [--repo <directory>] [--json]
                git publish init --rollback [--repo <directory>] [--json]
         hooks   Install or uninstall managed commit/push hooks.
-               git publish hooks install|uninstall [--repo <directory>]
+               git publish hooks install [--chain] | uninstall [--repo <directory>]
         verify  Check new corporate commits; --repair marks missing private notes.
                git publish verify [--repair] [--repo <directory>] [--json]
-        notes   Fetch private notes or fast-forward the local note ref.
+        notes   Fetch private notes or merge compatible additive histories.
                git publish notes fetch|merge [--repo <directory>]
+        scanner Configure a trusted local Gitleaks executable.
+               git publish scanner configure --executable <absolute-path>
         Synchronization and publication are not implemented yet.
         """;
 
@@ -40,7 +42,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
-        if (args[0] is "verify" or "hooks" or "hook" or "notes") return await CommitSafety.RunAsync(args);
+        if (args[0] is "verify" or "hooks" or "hook" or "notes" or "scanner") return await CommitSafety.RunAsync(args);
         if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
@@ -175,7 +177,34 @@ internal static class Git
     internal static Task<Result> RunPublicAsync(string scratch, params string[] arguments)
         => RunCoreAsync(scratch, scratch, false, arguments);
 
-    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, bool hookIndex, string[] arguments)
+    internal static Task<Result> RunInputAsync(string directory, string input, params string[] arguments)
+        => RunCoreAsync(directory, null, false, arguments, input);
+
+    internal static Task<Result> RunIsolatedAsync(string directory, string objects, string alternate, params string[] arguments)
+        => RunCoreAsync(directory, null, false, arguments, objects: objects, alternate: alternate);
+
+    // Only the copied index in owned scratch may be used for isolated write-tree.
+    internal static Task<Result> RunIsolatedIndexAsync(string directory, string objects, string alternate, string copiedIndex, params string[] arguments)
+        => RunCoreAsync(directory, null, false, arguments, objects: objects, alternate: alternate, isolatedIndex: copiedIndex);
+
+    // Git parses alternates as a platform-delimited list. C-style quoting
+    // represents one path regardless of delimiters, quotes or backslashes.
+    internal static string QuoteAlternatePath(string path)
+    {
+        if(path.Contains('\0'))throw new ArgumentException("Invalid Git alternate path.");
+        var quoted=new StringBuilder().Append('"');
+        foreach(char ch in path)
+        {
+            if(ch is '"' or '\\')quoted.Append('\\').Append(ch);
+            else if(ch<' '||ch=='\u007f')
+                quoted.Append('\\').Append(Convert.ToString((int)ch,8).PadLeft(3,'0'));
+            else quoted.Append(ch);
+        }
+        return quoted.Append('"').ToString();
+    }
+
+    private static async Task<Result> RunCoreAsync(string directory, string? publicScratch, bool hookIndex, string[] arguments,
+        string? input = null, string? objects = null, string? alternate = null, string? isolatedIndex = null)
     {
         var info = new ProcessStartInfo
         {
@@ -183,6 +212,8 @@ internal static class Git
             WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
+            RedirectStandardInput = input is not null,
+            StandardInputEncoding = input is not null ? new UTF8Encoding(false) : null,
             RedirectStandardError = true,
             CreateNoWindow = true,
             StandardOutputEncoding = new UTF8Encoding(false, true),
@@ -193,7 +224,13 @@ internal static class Git
             info.Environment.Remove(key);
         if (hookIndex && Environment.GetEnvironmentVariable("GIT_INDEX_FILE") is string index)
             info.Environment["GIT_INDEX_FILE"] = index;
+        if (isolatedIndex is not null) info.Environment["GIT_INDEX_FILE"] = isolatedIndex;
         // Validation must use committed objects, never repository-local replacement bytes.
+        if(objects is not null)
+        {
+            info.Environment["GIT_OBJECT_DIRECTORY"]=objects;
+            info.Environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"]=QuoteAlternatePath(alternate!);
+        }
         info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
@@ -242,7 +279,7 @@ internal static class Git
         foreach (string argument in arguments)
             info.ArgumentList.Add(argument);
 
-        var result = await GitProcess.RunAsync(info, TimeSpan.FromSeconds(90), StdoutLimit, StderrLimit);
+        var result = await GitProcess.RunAsync(info, TimeSpan.FromSeconds(90), StdoutLimit, StderrLimit, input);
         return new(result.ExitCode, result.Output);
     }
 }

@@ -9,7 +9,7 @@ internal static class GitProcess
     // This runner is also exercised directly by the process regression executable,
     // with an owned writing subprocess and a short deadline (not a product option).
     internal static async Task<(int ExitCode, string Output)> RunAsync(ProcessStartInfo info,
-        TimeSpan operationLimit, int stdoutLimit, int stderrLimit)
+        TimeSpan operationLimit, int stdoutLimit, int stderrLimit, string? input = null, bool captureStdout = true)
     {
         using var process = new Process { StartInfo = info };
         try
@@ -22,11 +22,13 @@ internal static class GitProcess
         using var pipeCancellation = new CancellationTokenSource();
         using var deadlineCancellation = new CancellationTokenSource();
         var stop = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task stdout = DrainAsync(process.StandardOutput.BaseStream, raw, stdoutLimit, "stdout", stop, pipeCancellation.Token);
+        Task stdout = DrainAsync(process.StandardOutput.BaseStream, captureStdout ? raw : null, stdoutLimit, "stdout", stop, pipeCancellation.Token);
         Task stderr = DrainAsync(process.StandardError.BaseStream, null, stderrLimit, "stderr", stop, pipeCancellation.Token);
         // Keep the real exit wait independent of the operation deadline.
         Task exited = process.WaitForExitAsync();
-        Task completed = Task.WhenAll(stdout, stderr, exited);
+        Task stdin = input is null ? Task.CompletedTask :
+            WriteInputAsync(process.StandardInput.BaseStream, input, stop, pipeCancellation.Token);
+        Task completed = Task.WhenAll(stdout, stderr, exited, stdin);
         Task deadline = Task.Delay(operationLimit, deadlineCancellation.Token);
         await Task.WhenAny(completed, stop.Task, deadline);
         deadlineCancellation.Cancel();
@@ -66,6 +68,21 @@ internal static class GitProcess
         if (reason.StartsWith("Git pipe", StringComparison.Ordinal))
             throw new IOException(reason);
         throw new GitResourceLimitException(reason);
+    }
+
+    private static async Task WriteInputAsync(Stream destination, string input,
+        TaskCompletionSource<string> stop, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await destination.WriteAsync(new UTF8Encoding(false, true).GetBytes(input).AsMemory(), cancellationToken);
+        }
+        catch (IOException)
+        {
+            stop.TrySetResult("Git pipe access failed; operation stopped.");
+            throw;
+        }
+        finally { destination.Close(); }
     }
 
     private static async Task DrainAsync(Stream source, MemoryStream? output, int limit, string channel,

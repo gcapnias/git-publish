@@ -63,9 +63,13 @@ def main():
         assert not gp(corp,"hooks","install",code=4)["ok"]
         assert existing.read_bytes()==b"#!/bin/sh\n# user hook\n" and not (hooks/"pre-commit").exists()
         existing.unlink()
+        # Upgrade an exact M2 v1 managed wrapper, rather than treating it as a user hook.
+        legacy=hooks/"pre-commit"
+        legacy.write_bytes(b'#!/bin/sh\n# GitPublish managed hook v1\nexec git publish hook pre-commit "$@"\n')
         gp(corp,"hooks","install")
+        assert b"# GitPublish managed hook v2" in legacy.read_bytes()
         # #29: reinstall must repair permissions without modifying managed hook bytes.
-        managed=[hooks/name for name in ("pre-commit","post-commit","pre-push","post-rewrite")]
+        managed=[hooks/name for name in ("pre-commit","post-commit","pre-push","post-rewrite","pre-merge-commit","post-merge")]
         contents=[path.read_bytes() for path in managed]
         if os.name!="nt":
             for path in managed:
