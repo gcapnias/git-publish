@@ -163,6 +163,13 @@ internal static class Synchronization
                     long addedEntries=addedPublic.Sum(oid=>(long)publicEntries[oid]);
                     if(verified.CorporateTreeEntries+addedEntries+releaseEntries+integrated.Count>CommitSafety.TreeEntryScanLimit)
                         throw new InitException("Projected corporate tree inspection limit exceeded.");
+                    // Entry counts alone do not bound ls-tree output: paths may
+                    // contain long multibyte names. Reserve the exact serialized
+                    // size of both materialized trees and the next private note.
+                    Initialization.ValidateTreeOutputSize(integrated,"Projected corporate tree exceeds the Git output byte limit.");
+                    if(cmd=="release")
+                        Initialization.ValidateTreeOutputSize(target,"Projected public tree exceeds the Git output byte limit.");
+                    await CommitSafety.ReserveIntegrationNote(c,notes);
                 }
                 string id=Initialization.Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
                 {

@@ -283,6 +283,20 @@ internal static class Initialization
         }
         throw new InitException("Public repository has refs but no matching branch.");
     }
+    // ls-tree -r -z and canonical mktree rows use the same byte count:
+    // fixed regular-blob prefix, object ID, tab, raw UTF-8 path, NUL/LF.
+    internal static long TreeRecordBytes(string oid,string path)=>
+        "100644 blob ".Length+oid.Length+1L+Encoding.UTF8.GetByteCount(path)+1;
+    internal static void ValidateTreeOutputSize(Dictionary<string,Entry> entries,string error)
+    {
+        long bytes=0;
+        foreach(var pair in entries)
+        {
+            bytes+=TreeRecordBytes(pair.Value.Oid,pair.Key);
+            if(bytes>Git.StdoutLimit)throw new InitException(error);
+        }
+    }
+
     internal static async Task<Dictionary<string,Entry>> Tree(string root,string commit)
     {
         var result=new Dictionary<string,Entry>(StringComparer.Ordinal);

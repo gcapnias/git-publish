@@ -306,6 +306,72 @@ def budgets(root):
     unchanged_rejection(corp,private,public,"import","Projected corporate tree inspection limit")
     print("M3 projected commit and tree limits: PASS",flush=True)
 
+def byte_limits(root):
+    root.mkdir()
+    # Construct an actual independently readable public tree just below the
+    # runner's 8 MB output ceiling. The private-only policy and context cause
+    # the projected integration tree to exceed it, despite a small entry count.
+    corp,private,public=fixture(root/"tree-bytes","shared")
+    initialize(corp,public)
+    base=ref(public)
+    blob=git(public,"rev-parse","HEAD:product.txt")
+    old_tree=subprocess.check_output(["git","ls-tree","-r","-z",base],cwd=public,timeout=90)
+    prefix=["界"*70]*4  # multibyte path components; no checkout of this tree
+    count=8000
+    limit=8_000_000
+    budget=limit-len(old_tree)-20
+    record_bytes,remainder=divmod(budget,count)
+    overhead=len(f"100644 blob {blob}\t".encode())+1
+    filename_bytes=record_bytes-overhead-len(("/".join(prefix)+"/").encode())
+    assert 6<=filename_bytes<254
+    def mktree(repo,rows):
+        return subprocess.check_output(["git","mktree","-z"],cwd=repo,input=rows,timeout=90).decode().strip()
+    rows=b"".join(f"100644 blob {blob}\tf{n:05d}{'x'*(filename_bytes-6+(n<remainder))}\0".encode()
+                  for n in range(count))
+    tree=mktree(public,rows)
+    for part in reversed(prefix[1:]):
+        tree=mktree(public,f"040000 tree {tree}\t{part}\0".encode())
+    tree=mktree(public,old_tree+f"040000 tree {tree}\t{prefix[0]}\0".encode())
+    upstream=git(public,"commit-tree",tree,"-p",base,"-m","Large public tree fixture")
+    git(public,"update-ref","refs/heads/main",upstream,base)
+    actual=subprocess.check_output(["git","ls-tree","-r","-z",upstream],cwd=public,timeout=90)
+    assert len(actual)==limit-20 and actual.count(b"\0")==count+1
+    unchanged_rejection(corp,private,public,"import","Projected corporate tree exceeds the Git output byte limit")
+    before=immutable(corp,private,public)
+    result=gp(corp,"import","--approve","stale-byte-plan",code=4)
+    assert "Projected corporate tree exceeds the Git output byte limit" in result["error"]
+    assert immutable(corp,private,public)==before
+    assert not (corp/".git/gitpublish/sync.pending.json").exists()
+
+    # Real flat canonical note tree that is still readable, but has no room
+    # for the next private integration note. Exercise both operations and
+    # ensure a no-op release is not refused just for lack of note capacity.
+    corp,private,public=fixture(root/"note-bytes","shared")
+    initialize(corp,public)
+    note_blob=subprocess.check_output(["git","hash-object","-w","--stdin"],cwd=corp,
+                                      input=b"Private\n",timeout=90).decode().strip()
+    oid_width=len(note_blob)
+    row_bytes=len(f"100644 blob {note_blob}\t{'0'*oid_width}\0".encode())
+    count=limit//row_bytes
+    rows=b"".join(f"100644 blob {note_blob}\t{i:0{oid_width}x}\0".encode() for i in range(1,count+1))
+    assert len(rows)<=limit<len(rows)+row_bytes
+    tree=mktree(corp,rows)
+    notes_tip=git(corp,"commit-tree",tree,"-m","Synthetic near-limit notes")
+    git(corp,"update-ref",NOTES,notes_tip)
+    assert gp(corp,"verify")["ok"]
+    assert preview(corp,"release")["noChange"]
+    commit(corp,"local.txt",b"Corporate development\n","Local change")
+    unchanged_rejection(corp,private,public,"release","Canonical note tree exceeds the Git output byte limit")
+    before=immutable(corp,private,public)
+    assert "Canonical note tree exceeds the Git output byte limit" in gp(corp,"release","--approve","stale-note-plan",code=4)["error"]
+    assert immutable(corp,private,public)==before
+    assert not (corp/".git/gitpublish/sync.pending.json").exists()
+    client=client_clone(root/"note-bytes",public)
+    commit(client,"client.txt",b"Client contribution\n","Client change")
+    git(client,"push","origin","main")
+    unchanged_rejection(corp,private,public,"import","Canonical note tree exceeds the Git output byte limit")
+    print("M3 projected UTF-8 integration tree and canonical note capacity: PASS",flush=True)
+
 def scanner_cases(root,scanner):
     corp,private,public=fixture(root,"shared")
     initialize(corp,public);gp(corp,"hooks","install")
@@ -363,6 +429,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gitpublish sync ",ignore_cleanup_errors=True) as temp:
         root=Path(temp);shared(root/"shared");initial(root/"empty","empty");initial(root/"unrelated","unrelated");refusals(root/"refusals")
         budgets(root/"budgets")
+        byte_limits(root/"byte-limits")
         if len(sys.argv)>1:scanner_cases(root/"scanner",Path(sys.argv[1]).resolve())
         else:print("Real scanner test skipped: specify executable.",flush=True)
 if __name__=="__main__":main()

@@ -474,19 +474,31 @@ internal static class CommitSafety
         }
         if(changed)await WriteNotes(c,map,tip,null);
     }
-    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    private static void ValidateNoteCapacity(Dictionary<string,string> map,int reserveOidLength=0)
     {
-        // The flat canonical tree must remain readable by ReadNotes. Each ls-tree
-        // record has exactly the same bytes as its mktree input row (NUL vs LF).
-        if(map.Count>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
-        const string prefix="100644 blob ";
-        long bytes=0;
+        // Reserve one new integration note using the repository's object-format
+        // width. No hypothetical commit or note blob needs to be written.
+        int reserve=reserveOidLength==0?0:1;
+        if(map.Count+reserve>NoteEntryLimit)throw new InitException("Note scan limit exceeded.");
+        string reservedOid=new('0',reserveOidLength);
+        long bytes=reserve==0?0:Initialization.TreeRecordBytes(reservedOid,reservedOid);
         foreach(var pair in map)
         {
             if(!Oid(pair.Key)||!Oid(pair.Value))throw new InitException("Malformed note tree.");
-            bytes+=prefix.Length+pair.Value.Length+1+pair.Key.Length+1;
+            bytes+=Initialization.TreeRecordBytes(pair.Value,pair.Key);
             if(bytes>Git.StdoutLimit)throw new InitException("Canonical note tree exceeds the Git output byte limit.");
         }
+    }
+    internal static async Task ReserveIntegrationNote(Context c,string? current)
+    {
+        var map=await ReadNotes(c,current);
+        ValidateNoteCapacity(map,c.Head.Length);
+    }
+    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    {
+        // Use the identical capacity calculation as synchronization preview.
+        ValidateNoteCapacity(map);
+        const string prefix="100644 blob ";
         string input=string.Concat(map.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>prefix+x.Value+"\t"+x.Key+"\n"));
         var tree=await Git.RunInputAsync(c.Root,input,"mktree");
         if(tree.ExitCode!=0||!Oid(Git.WithoutFinalLf(tree.Output)))throw new InitException("Cannot build note tree.");
