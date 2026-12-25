@@ -26,7 +26,7 @@ All updates independently require a fast-forward or creation. Explicit Git expec
 | complete | Clean up local journal |
 | unexpected | Refuse; preserve journal and all commits |
 
-Recovery revalidates the local checkpoint, notes, scanner, remote identity, tree and three exact state objects. There is no automatic expiration or claim stealing. `--abandon` is restricted to a claim demonstrably never accepted, based on the original ref tuple or an intact append-only private state history that does not contain the claim. It cannot discard an acquired or partially completed claim.
+Recovery revalidates the local checkpoint, notes, scanner, remote identity, tree and three exact state objects. There is no automatic expiration or claim stealing. Before submitting the initial claim CAS, the publisher atomically replaces the flushed journal with a monotonic attempted-claim marker. A client failure or termination does not prove that the private receive-pack has stopped. `--abandon` is permitted with the original ref tuple only if the journal explicitly records no attempt. An attempted or legacy/uncertain journal requires a strictly advanced private state tip, descending from the expected-old tip (or created in place of its original absence) and with no ancestry containing this claim. Under the required append-only server state policy, this fences the original expected-old lease. A changed branch, public ref or notes ref alone does not suffice. Otherwise preserve the journal and pin and resume or obtain reviewed recovery; no acquired or partially completed claim may be abandoned.
 
 Cross-host policy: another clone cannot take over an active claim. The original host must resume, or its trusted repository metadata/object store and journal must be restored from backup with the original pairing intact. If that is impossible, an administrator must review and fence the original publisher and reconcile the exact remote refs; no automatic recovery command exists for that case. State branch deletion/rewrites must be prohibited on the server. A client advance while a claim is active stops automated recovery rather than overwriting the client.
 
@@ -41,6 +41,8 @@ Prepared release receipts must identify the operation as a release (alpha.6 or l
 - reject public push, then reject completion; recover each exact phase;
 - repeated release after importing a client change;
 - terminate the process tree while upstream is blocked, restart from journal;
+- terminate only the publisher while an accepting private claim hook is blocked; refuse abandonment (including a legacy journal), allow the delayed claim to land, and resume with the original journal and pin; refuse abandonment when only the public ref changes while the attempted claim’s expected state tip remains unchanged;
+- from a second initialized checkout, refuse valid native branch/notes pushes during claimed and private-pushed phases; allow an independently verified feature/notes push after completion;
 - competing developers: one wins, the other refuses/abandons an unacquired claim;
 - concurrent client advance: stop, no overwrite or claim theft;
 - assert the actual public repository contains canonical IDs and no private commits, blobs, notes or state ref.
