@@ -1,6 +1,6 @@
 # M4.1 — Publication hardening
 
-Version: 0.1.0-alpha.7. Integrated onto the reviewed M4 main baseline (PR #53); fresh acceptance pending. Historical development-branch results are retained below and are not acceptance of the integrated PR.
+Version: 0.1.0-alpha.7. Integrated onto the reviewed M4 main baseline in PR #56. All four fresh CI workflows passed at `91b1012d91d140f525056c9a58c8dea6cfddcad0`, including Windows and Ubuntu M4/M4.1 acceptance in [product run 51929761712](https://github.com/gcapnias/git-publish/actions/runs/51929761712). PR #56 merged as `f11cafbce44ed163e3edb28ca136614e1f5f96b3`. Historical development-branch evidence is retained below; production hosting and backup-free orphan recovery remain open.
 
 ## Local preparation recovery
 
@@ -74,4 +74,4 @@ All new M4.1 recovery cases passed on Windows and Linux, including exact notes a
 - #58: Refuse all pending-journal native pushes and require the intact managed guard. Only the controlled GitPublish path selects the one-invocation pre-push hook and always uses atomic Git. The real pre-push stream must match the approved expected-old refspecs; existing chained hooks can veto. Test non-atomic native push against a per-ref server update hook and controlled atomic recovery.
 - #57: Interrupt a three-way import after notes but before paired-public ref update, and resume the exact pinned reconciled integration and notes. Confirm both remote refs remain unchanged, the paired store contains only the canonical client snapshot, and private objects remain isolated.
 
-The earlier PR #56 candidate (1085d0e) passed all four CI workflows. The revised candidate requires fresh Windows/Ubuntu acceptance; historical and earlier evidence is not acceptance of these corrections.
+The earlier PR #56 candidate (1085d0e) passed all four CI workflows. The revised candidate `91b1012` also passed all four fresh CI workflows, including both M4 and M4.1 acceptance jobs on both operating systems. Historical and earlier evidence remains separately identified.
