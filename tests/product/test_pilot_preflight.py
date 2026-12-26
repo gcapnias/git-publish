@@ -56,6 +56,8 @@ class PilotPreflightTests(unittest.TestCase):
                 "filter_clean": '[filter "fixture"]\n\tclean = cat\n',
                 "filter_smudge": '[filter "fixture"]\n\tsmudge = cat\n',
                 "filter_process": '[filter "fixture"]\n\tprocess = fixture-process\n',
+                "unknown_alias": '[alias]\n\tfixture = !echo harmless\n',
+                "invalid_allowed_value": '[core]\n\tautocrlf = false\n\tautocrlf = unexpected\n',
             }
             with patch.dict(os.environ,{"HOME":str(home),"USERPROFILE":str(home),
                                         "XDG_CONFIG_HOME":str(xdg)}):
@@ -64,7 +66,7 @@ class PilotPreflightTests(unittest.TestCase):
                         config.write_text(contents,encoding="utf-8")
                         # Confirm native Git sees the fixture's literal directive.
                         code,raw=pilot.git(root,"config","--global","--no-includes","--get-regexp",
-                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof)|remote\..+|core\.(fsmonitor|attributesfile|worktree)|filter\..+)$",
+                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof)|remote\..+|core\.(fsmonitor|attributesfile|worktree|autocrlf)|filter\..+|alias\..+)$",
                                            allow_failure=True)
                         self.assertEqual(code,0)
                         self.assertTrue(raw)
@@ -175,6 +177,84 @@ class PilotPreflightTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0],
                              ["git","config","--global","--no-includes","--remove-section","filter.lfs"])
             preflight.assert_called_once_with(Path("."))
+
+
+    def test_inherited_upload_pack_hook_refusal_prevents_execution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            home=root/"home";home.mkdir()
+            xdg=home/"xdg";xdg.mkdir()
+            marker=root/"pack-hook-executed"
+            hook=home/"pack-hook.sh"
+            hook.write_bytes(("#!/bin/sh\n"
+                              "printf 'executed\\n' > "+shlex.quote(marker.as_posix())+"\n"
+                              'exec "$@"\n').encode())
+            hook.chmod(0o755)
+            (home/".gitconfig").write_text('[uploadpack]\n\tpackObjectsHook = "'
+                                           +shlex.quote(hook.as_posix())+'"\n',encoding="utf-8")
+            with patch.dict(os.environ,{"HOME":str(home),"USERPROFILE":str(home),
+                                        "XDG_CONFIG_HOME":str(xdg)}):
+                # Positive control: Git's local --no-local clone invokes the
+                # inherited command in the protected (global) config scope.
+                source=root/"control-source";source.mkdir()
+                pilot.g(source,"init","--template=","--initial-branch=main")
+                pilot.configure(source,"Pack Fixture")
+                pilot.commit(source,"fixture.txt",b"synthetic\n","Pack sentinel control")
+                pilot.g(root,"clone","--template=","--no-local","--",str(source),str(root/"control-clone"))
+                self.assertEqual(marker.read_text(encoding="utf-8").strip(),"executed")
+                marker.unlink()
+                workspace=root/"pilot"
+                original_git=pilot.git
+                def readonly_git(repo,*args,**kwargs):
+                    self.assertIn(args[0],("rev-parse","config"))
+                    return original_git(repo,*args,**kwargs)
+                with patch.object(sys,"argv",["test_pilot.py","--workspace",str(workspace)]), \
+                     patch.object(pilot,"git",side_effect=readonly_git):
+                    with self.assertRaisesRegex(RuntimeError,"Categories: .*upload-pack"):
+                        pilot.main()
+                self.assertTrue(workspace.is_dir())
+                self.assertEqual(list(workspace.iterdir()),[])
+                self.assertFalse(marker.exists(),"inherited upload-pack hook ran during refusal")
+
+    def test_allowlist_is_value_checked_and_refuses_unknown_scopes(self):
+        for scope,key,value in (("global","core.autocrlf","false"),
+                               ("system","core.fscache","true"),
+                               ("global","init.defaultbranch","main"),
+                               ("command","protocol.ext.allow","never")):
+            self.assertTrue(pilot.inherited_setting_allowed(scope,key,value))
+        for scope,key,value in (("global","core.autocrlf","unexpected"),
+                               ("global","uploadpack.packobjectshook","script"),
+                               ("global","alias.fixture","!echo harmless"),
+                               ("global","credential.helper","manager"),
+                               ("global","safe.directory","*"),
+                               ("local","core.autocrlf","false"),
+                               ("command","core.autocrlf","false")):
+            self.assertFalse(pilot.inherited_setting_allowed(scope,key,value))
+        with patch.object(pilot,"read_inherited_config",return_value=[
+                ("global","core.autocrlf","false"),("system","core.autocrlf","unexpected"),
+                ("global","core.autocrlf","true")]):
+            self.assertEqual(pilot.blocked_config_names(Path(".")),["core.autocrlf"])
+
+    def test_ci_cleanup_only_removes_verified_stock_command_selector(self):
+        with patch.object(ci,"require_hosted_runner"), \
+             patch.object(pilot,"blocked_config_names",return_value=["credential.helper"]), \
+             patch.object(pilot,"read_inherited_config",return_value=[
+                 ("global","credential.helper","manager")]), \
+             patch.object(ci.shutil,"which",return_value="git"), \
+             patch.object(ci.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run, \
+             patch.object(pilot,"preflight_config") as preflight:
+            ci.prepare(Path("."))
+            self.assertEqual(run.call_args.args[0],
+                             ["git","config","--global","--no-includes","--unset-all","credential.helper"])
+            preflight.assert_called_once_with(Path("."))
+        with patch.object(ci,"require_hosted_runner"), \
+             patch.object(pilot,"blocked_config_names",return_value=["credential.helper"]), \
+             patch.object(pilot,"read_inherited_config",return_value=[
+                 ("global","credential.helper","!unknown-command")]), \
+             patch.object(ci.subprocess,"run") as run:
+            with self.assertRaisesRegex(RuntimeError,"Nonstandard runner command selector"):
+                ci.prepare(Path("."))
+            run.assert_not_called()
 
 
 if __name__=="__main__":

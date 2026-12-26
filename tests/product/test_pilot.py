@@ -186,11 +186,46 @@ def scenario(root,origin,upstream):
     print(json.dumps({"syntheticPilot":"pass","existingPeerConvergence":convergence,
                       "release1":expected,"release2":r2["canonicalCommit"],"clientCommit":incoming}),flush=True)
 
-# Shared by the read-only preflight and the explicitly hosted-CI-only preparation.
-FORBIDDEN_CONFIG = (
-    r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|"
-    r"core\.(hookspath|fsmonitor|attributesfile|worktree)|filter\..+|extensions\.worktreeconfig)$"
-)
+# Explicitly reviewed inert settings only. All unlisted names, invalid values,
+# and all duplicate occurrences of unsafe values fail closed. No wildcards
+# authorize config namespaces; generated repository settings are added later.
+BOOLEAN_DEFAULTS = frozenset({
+    "core.filemode", "core.symlinks", "core.fscache", "core.ignorecase",
+    "core.longpaths", "core.preloadindex", "core.quotepath", "core.protectntfs",
+    "core.protecthfs", "core.logallrefupdates", "fetch.prune",
+    "credential.https://dev.azure.com.usehttppath",
+})
+ENUM_DEFAULTS = {
+    "core.autocrlf": {"true","false","input"},
+    "core.eol": {"lf","crlf","native"},
+    "init.defaultbranch": {"main","master"},
+    "pull.rebase": {"false"},
+    "pull.ff": {"only","true","false"},
+    "push.default": {"simple","current","nothing","upstream","matching"},
+    "http.sslbackend": {"openssl","schannel"},
+    "http.sslverify": {"true"},
+    "commit.gpgsign": {"false"},
+    "protocol.ext.allow": {"never"},  # the wrapper's explicit command-scope guard
+}
+# These are metadata or absolute paths, not command strings. The fixture
+# configures its own author identity and uses explicitly named local remotes.
+PATH_DEFAULTS = frozenset({"safe.directory","http.sslcainfo"})
+TEXT_DEFAULTS = frozenset({"user.name","user.email"})
+
+def inherited_setting_allowed(scope,key,value):
+    if scope=="command":
+        return key=="protocol.ext.allow" and value=="never"
+    if scope not in ("system","global"):
+        return False
+    if key in BOOLEAN_DEFAULTS:
+        return value in ("true","false")
+    if key in ENUM_DEFAULTS:
+        return value in ENUM_DEFAULTS[key]
+    if key in PATH_DEFAULTS:
+        return bool(value) and Path(value).is_absolute() and not any(ord(c)<32 for c in value) and "*" not in value
+    if key in TEXT_DEFAULTS:
+        return bool(value) and not any(ord(c)<32 for c in value)
+    return False
 
 def unsafe_config_categories(names):
     categories=set()
@@ -200,28 +235,45 @@ def unsafe_config_categories(names):
         elif key.startswith("include"):category="configuration include"
         elif key.startswith("remote."):category="inherited remote"
         elif key.startswith("filter."):category="external filter"
-        elif key=="core.hookspath":category="hook path"
+        elif key.startswith("uploadpack."):category="upload-pack"
+        elif key.startswith("receive."):category="receive-pack"
+        elif key.startswith("credential."):category="credential configuration"
+        elif key.startswith("diff."):category="diff configuration"
+        elif key== "core.hookspath":category="hook path"
         elif key=="core.fsmonitor":category="filesystem monitor"
         elif key=="core.attributesfile":category="custom attributes"
         elif key in ("core.worktree","extensions.worktreeconfig"):category="worktree"
+        elif key.startswith("core."):category="unreviewed core setting"
         else:category="unclassified configuration"
         categories.add(category)
     return ", ".join(sorted(categories))
 
+def read_inherited_config(root):
+    # Read literal settings, not included files, before creating any checkout.
+    # NUL-delimited entries preserve duplicates and multiline values.
+    code,raw=git(root,"config","--no-includes","--show-scope","--null","--list",
+                 allow_failure=True)
+    check(code==0,"Git configuration inspection failed; review configuration")
+    parts=raw.split("\0")
+    check(parts[-1]=="" and len(parts)%2==1,"Invalid Git configuration listing")
+    entries=[]
+    for scope,entry in zip(parts[:-1:2],parts[1:-1:2]):
+        key,separator,value=entry.partition("\n")
+        check(bool(key),"Invalid Git configuration key")
+        # A valueless boolean is intentionally not accepted; explicit values only.
+        entries.append((scope,key,value if separator else None))
+    return entries
+
 def blocked_config_names(root):
-    # Literal settings must be inspected even if a conditional include is inactive.
-    # An empty init template does not neutralize inherited Git configuration.
-    code,names=git(root,"config","--no-includes","--name-only","--get-regexp",
-                   FORBIDDEN_CONFIG,allow_failure=True)
-    check(code in (0,1),"Git configuration inspection failed; review configuration")
-    return names.splitlines() if code==0 else []
+    return [key for scope,key,value in read_inherited_config(root)
+            if value is None or not inherited_setting_allowed(scope,key,value)]
 
 def preflight_config(root):
     names=blocked_config_names(root)
     if names:
         raise RuntimeError("Pilot assertion failed: Git configuration includes, URL rewrites, "
                            "inherited remote settings, hooks, monitors, filters, attributes "
-                           "or worktree config require review. Categories: "
+                           "or other unreviewed config require review. Categories: "
                            +unsafe_config_categories(names))
 
 def main():
