@@ -25,7 +25,9 @@ Without a usable recovery copy, an orphaned claim still requires administrative 
 
 ## Native pre-push hooks
 
-Controlled publication now invokes ordinary Git push hooks, including M2.1 chained user hooks. The managed hook accepts only the exact stage-specific approved private ref updates from the journal, including expected old OIDs, and blocks unrelated refspecs. A chained user hook can veto a claim or transaction; the journal remains recoverable. Public publication still uses a fresh template-free clone, without inheriting paired-store hooks, credentials, or transport configuration; remote-side hooks remain in effect. Local integration's controlled fast-forward still bypasses native merge hooks and explicitly verifies afterward. Custom hook paths remain unsupported.
+An intact installed GitPublish pre-push hook is required before publication. Ordinary native pushes are refused while a publication journal is pending: the pre-push ref stream cannot distinguish atomic from non-atomic pushes. GitPublish's controlled private invocation verifies the persisted journal, pinned completion, exact state records and parents, current ref tuple and fast-forward leases, then always invokes Git with `--atomic`. It selects a fresh private, one-invocation hook directory (no persistent config changes); the generated pre-push hook compares actual refs and expected old OIDs, passes the original stream and arguments to the existing chained user hook, and checks journal bytes and local HEAD/notes again. User veto stops the entire transition. The temporary hook directory does not install an alternative native authorization path. Other hooks in the ordinary directory are not invoked by this controlled push; server-side hooks and protections remain in effect. If a managed hook is damaged or missing during recovery, restore the trusted hook before resuming; never bypass it.
+
+Public publication still uses a fresh template-free clone, without inheriting paired-store hooks, credentials, or transport configuration. Local integration's controlled fast-forward still bypasses native merge hooks and explicitly verifies afterward. Custom configured hook paths remain unsupported. Hooks and local journals are cooperative safeguards, not a security boundary against a caller who intentionally disables or replaces them; enforce hosting permissions and append-only state rules.
 
 ## Provider validation
 
@@ -65,3 +67,11 @@ Retain M3 scan ceilings, note capacity/metadata verification, merge-policy and i
 
 All new M4.1 recovery cases passed on Windows and Linux, including exact notes and paired-ref recovery, dirty and tampered journal refusal, native chained pre-push veto, separate recovery copy after original checkout removal, and refusal to create a private backup within the public repository. All GitHub provider primitives passed and test refs were removed. The practical recovery path uses a pre-created trusted copy; an orphaned claim without one is not automatically recoverable. This is a safe-use experimental milestone, not a production certification. M5 can proceed with coding-agent onboarding and a readiness checklist.
 
+
+### PR #56 first review corrections
+
+- #59: Validate the persisted publication journal, pinned completion and exact state records/parents on every controlled transition; reject substituted claim or private-pushed state commits.
+- #58: Refuse all pending-journal native pushes and require the intact managed guard. Only the controlled GitPublish path selects the one-invocation pre-push hook and always uses atomic Git. The real pre-push stream must match the approved expected-old refspecs; existing chained hooks can veto. Test non-atomic native push against a per-ref server update hook and controlled atomic recovery.
+- #57: Interrupt a three-way import after notes but before paired-public ref update, and resume the exact pinned reconciled integration and notes. Confirm both remote refs remain unchanged, the paired store contains only the canonical client snapshot, and private objects remain isolated.
+
+The earlier PR #56 candidate (1085d0e) passed all four CI workflows. The revised candidate requires fresh Windows/Ubuntu acceptance; historical and earlier evidence is not acceptance of these corrections.
