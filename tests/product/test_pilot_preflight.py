@@ -134,50 +134,77 @@ class PilotPreflightTests(unittest.TestCase):
                 self.assertFalse(marker.exists(),"inherited hook ran during refused pilot")
 
 
-    def test_ci_cleanup_verifies_stock_defaults_and_redacts_values(self):
-        raw="system\0filter.lfs.clean\ngit-lfs clean -- %f\0" \
-            "global\0filter.lfs.required\ntrue\0"
-        self.assertEqual(ci.verified_lfs_scopes(raw),{"system","global"})
-        for invalid in ("system\0filter.lfs.clean\nunexpected-command\0",
-                        "local\0filter.lfs.clean\ngit-lfs clean -- %f\0",
-                        "system\0filter.lfs.other\nunexpected\0",
-                        "system\0filter.lfs.clean\0",
-                        "system\0filter.lfs.clean\ngit-lfs clean -- %f\nextra\0"):
-            with self.subTest(case=invalid):
-                with self.assertRaises(RuntimeError) as err:
-                    ci.verified_lfs_scopes(invalid)
-                self.assertNotIn(invalid,str(err.exception))
+    def test_ci_wrapper_refuses_nonhosted_runner_and_invalid_origins(self):
+        with patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}), \
+             patch.object(ci,"config_files") as files:
+            with self.assertRaisesRegex(RuntimeError,"restricted to disposable"):
+                ci.main()
+            files.assert_not_called()
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/".gitconfig"
+            raw="global\0file:"+str(path)+"\0filter.lfs.clean\0command\0command line:\0protocol.ext.allow\0"
+            self.assertEqual(ci.parse_config_origins(raw),[("global",path)])
+            for invalid in ("local\0file:"+str(path)+"\0core.autocrlf\0",
+                            "global\0file:relative/.gitconfig\0core.autocrlf\0",
+                            "global\0stdin:\0core.autocrlf\0",
+                            "global\0file:"+str(path)+"\0",
+                            "command\0command line:\0core.hookspath\0"):
+                with self.subTest(case=invalid):
+                    with self.assertRaises(RuntimeError):
+                        ci.parse_config_origins(invalid)
         self.assertEqual(pilot.unsafe_config_categories(
             ["remote.private-name.pushurl","filter.private-name.clean"]),
             "external filter, inherited remote")
-        with patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}), \
-             patch.object(ci,"prepare") as prepare:
-            with self.assertRaisesRegex(RuntimeError,"restricted to disposable"):
-                ci.main()
-            prepare.assert_not_called()
 
-    def test_ci_cleanup_refuses_unknown_config_before_mutation(self):
-        with patch.object(ci,"require_hosted_runner"), \
-             patch.object(pilot,"blocked_config_names",return_value=["core.hookspath"]), \
-             patch.object(ci.subprocess,"run") as run:
-            with self.assertRaisesRegex(RuntimeError,"Unexpected inherited Git setting"):
-                ci.prepare(Path("."))
-            run.assert_not_called()
+    def test_ci_wrapper_restores_original_files_after_success_and_failure(self):
+        for fail in (False,True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as temp:
+                root=Path(temp)
+                config=root/".gitconfig"; original=b"[filter \"fixture\"]\n\tclean = cat\n"
+                config.write_bytes(original)
+                with patch.object(ci,"require_hosted_runner"), \
+                     patch.object(ci,"config_files",return_value=[("global",config)]), \
+                     patch.object(pilot,"read_inherited_config",return_value=[
+                         ("command","protocol.ext.allow","never")]), \
+                     patch.object(pilot,"preflight_config") as preflight:
+                    def run():
+                        with ci.clean_runner_config(root):
+                            preflight.assert_called_once_with(root)
+                            self.assertFalse(config.exists())
+                            backups=list(root.glob(".gitconfig.gitpublish-backup-*"))
+                            self.assertEqual(len(backups),1)
+                            self.assertEqual(backups[0].read_bytes(),original)
+                            if fail:
+                                raise RuntimeError("simulated pilot failure")
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError,"simulated pilot failure"):
+                            run()
+                    else:
+                        run()
+                self.assertEqual(config.read_bytes(),original)
+                self.assertEqual(list(root.iterdir()),[config])
 
-
-    def test_ci_cleanup_only_removes_verified_filter_section(self):
-        raw="global\0filter.lfs.clean\ngit-lfs clean -- %f\0"
-        with patch.object(ci,"require_hosted_runner"), \
-             patch.object(pilot,"blocked_config_names",return_value=["filter.lfs.clean"]), \
-             patch.object(pilot,"git",return_value=(0,raw)), \
-             patch.object(ci.shutil,"which",return_value="git"), \
-             patch.object(ci.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run, \
-             patch.object(pilot,"preflight_config") as preflight:
-            ci.prepare(Path("."))
-            self.assertEqual(run.call_args.args[0],
-                             ["git","config","--global","--no-includes","--remove-section","filter.lfs"])
-            preflight.assert_called_once_with(Path("."))
-
+    def test_ci_wrapper_restores_partial_backup_on_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            first=root/".gitconfig";first.write_bytes(b"first")
+            second=root/"config";second.write_bytes(b"second")
+            real_move=ci.move_config
+            def move(scope,source,destination):
+                if source==second:
+                    raise RuntimeError("simulated rename failure")
+                real_move(scope,source,destination)
+            with patch.object(ci,"require_hosted_runner"), \
+                 patch.object(ci,"config_files",return_value=[("global",first),("global",second)]), \
+                 patch.object(ci,"move_config",side_effect=move), \
+                 patch.object(pilot,"preflight_config") as preflight:
+                with self.assertRaisesRegex(RuntimeError,"simulated rename failure"):
+                    with ci.clean_runner_config(root):
+                        self.fail("pilot ran after incomplete backup")
+                preflight.assert_not_called()
+            self.assertEqual(first.read_bytes(),b"first")
+            self.assertEqual(second.read_bytes(),b"second")
+            self.assertEqual(set(root.iterdir()),{first,second})
 
     def test_inherited_upload_pack_hook_refusal_prevents_execution(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -235,26 +262,16 @@ class PilotPreflightTests(unittest.TestCase):
                 ("global","core.autocrlf","true")]):
             self.assertEqual(pilot.blocked_config_names(Path(".")),["core.autocrlf"])
 
-    def test_ci_cleanup_only_removes_verified_stock_command_selector(self):
-        with patch.object(ci,"require_hosted_runner"), \
-             patch.object(pilot,"blocked_config_names",return_value=["credential.helper"]), \
-             patch.object(pilot,"read_inherited_config",return_value=[
-                 ("global","credential.helper","manager")]), \
-             patch.object(ci.shutil,"which",return_value="git"), \
-             patch.object(ci.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run, \
-             patch.object(pilot,"preflight_config") as preflight:
-            ci.prepare(Path("."))
-            self.assertEqual(run.call_args.args[0],
-                             ["git","config","--global","--no-includes","--unset-all","credential.helper"])
-            preflight.assert_called_once_with(Path("."))
-        with patch.object(ci,"require_hosted_runner"), \
-             patch.object(pilot,"blocked_config_names",return_value=["credential.helper"]), \
-             patch.object(pilot,"read_inherited_config",return_value=[
-                 ("global","credential.helper","!unknown-command")]), \
-             patch.object(ci.subprocess,"run") as run:
-            with self.assertRaisesRegex(RuntimeError,"Nonstandard runner command selector"):
-                ci.prepare(Path("."))
-            run.assert_not_called()
+    def test_ci_wrapper_requires_both_acceptance_results(self):
+        for result,passes in ((SimpleNamespace(returncode=0,stdout='{"syntheticPilot":"pass","existingPeerConvergence":"pass"}\n',stderr=""),True),
+                              (SimpleNamespace(returncode=0,stdout='{"syntheticPilot":"pass","existingPeerConvergence":"blocked"}\n',stderr=""),False),
+                              (SimpleNamespace(returncode=1,stdout="",stderr=""),False)):
+            with self.subTest(passes=passes),patch.object(ci.subprocess,"run",return_value=result):
+                if passes:
+                    ci.run_pilot(Path("."))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        ci.run_pilot(Path("."))
 
 
 if __name__=="__main__":
