@@ -144,7 +144,7 @@ See [M4 implementation and validation status](docs/GITPUBLISH-M4-RESULTS.md). Us
 
 ## M4.1 — Publication hardening
 
-`git publish recover --json` and `git publish recover --resume` also support interrupted local snapshot preparation. A publication may be approved with `--backup <new-absolute-private-directory>` to create a private recovery copy before any remote push; recover from that copy if the original machine is unavailable. Existing chained pre-push hooks now run during controlled publication and can veto transitions.
+`git publish recover --json` and `git publish recover --resume` also support interrupted local snapshot preparation. A publication may be approved with `--backup <new-absolute-private-directory>` to create a private recovery copy before any remote push; recover from that copy if the original machine is unavailable. Publication requires the managed pre-push hook. Native pushes are blocked while a publication journal is pending; controlled private pushes are atomic, and existing chained pre-push hooks run on the actual ref stream and can veto transitions.
 
 See [M4.1 implementation and validation status](docs/GITPUBLISH-M4.1-RESULTS.md). A recovery copy contains private history; store it only on encrypted, access-controlled storage.
 
