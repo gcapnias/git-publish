@@ -5,9 +5,11 @@ import sys
 import shlex
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_pilot as pilot
+import prepare_pilot_ci as ci
 
 
 class PilotPreflightTests(unittest.TestCase):
@@ -128,6 +130,51 @@ class PilotPreflightTests(unittest.TestCase):
                 self.assertTrue(workspace.is_dir())
                 self.assertEqual(list(workspace.iterdir()),[])
                 self.assertFalse(marker.exists(),"inherited hook ran during refused pilot")
+
+
+    def test_ci_cleanup_verifies_stock_defaults_and_redacts_values(self):
+        raw="system\0filter.lfs.clean\ngit-lfs clean -- %f\0" \
+            "global\0filter.lfs.required\ntrue\0"
+        self.assertEqual(ci.verified_lfs_scopes(raw),{"system","global"})
+        for invalid in ("system\0filter.lfs.clean\nunexpected-command\0",
+                        "local\0filter.lfs.clean\ngit-lfs clean -- %f\0",
+                        "system\0filter.lfs.other\nunexpected\0",
+                        "system\0filter.lfs.clean\0",
+                        "system\0filter.lfs.clean\ngit-lfs clean -- %f\nextra\0"):
+            with self.subTest(case=invalid):
+                with self.assertRaises(RuntimeError) as err:
+                    ci.verified_lfs_scopes(invalid)
+                self.assertNotIn(invalid,str(err.exception))
+        self.assertEqual(pilot.unsafe_config_categories(
+            ["remote.private-name.pushurl","filter.private-name.clean"]),
+            "external filter, inherited remote")
+        with patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}), \
+             patch.object(ci,"prepare") as prepare:
+            with self.assertRaisesRegex(RuntimeError,"restricted to disposable"):
+                ci.main()
+            prepare.assert_not_called()
+
+    def test_ci_cleanup_refuses_unknown_config_before_mutation(self):
+        with patch.object(ci,"require_hosted_runner"), \
+             patch.object(pilot,"blocked_config_names",return_value=["core.hookspath"]), \
+             patch.object(ci.subprocess,"run") as run:
+            with self.assertRaisesRegex(RuntimeError,"Unexpected inherited Git setting"):
+                ci.prepare(Path("."))
+            run.assert_not_called()
+
+
+    def test_ci_cleanup_only_removes_verified_filter_section(self):
+        raw="global\0filter.lfs.clean\ngit-lfs clean -- %f\0"
+        with patch.object(ci,"require_hosted_runner"), \
+             patch.object(pilot,"blocked_config_names",return_value=["filter.lfs.clean"]), \
+             patch.object(pilot,"git",return_value=(0,raw)), \
+             patch.object(ci.shutil,"which",return_value="git"), \
+             patch.object(ci.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run, \
+             patch.object(pilot,"preflight_config") as preflight:
+            ci.prepare(Path("."))
+            self.assertEqual(run.call_args.args[0],
+                             ["git","config","--global","--no-includes","--remove-section","filter.lfs"])
+            preflight.assert_called_once_with(Path("."))
 
 
 if __name__=="__main__":

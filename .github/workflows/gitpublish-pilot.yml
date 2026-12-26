@@ -28,6 +28,9 @@ jobs:
       - name: Test pilot safety preflight
         run: python tests/product/test_pilot_preflight.py
       - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
+      - name: Prepare disposable hosted runner Git configuration
+        if: runner.environment == 'github-hosted'
+        run: python tests/product/prepare_pilot_ci.py
       - name: Run synthetic multi-developer pilot
         shell: pwsh
         run: |

@@ -186,17 +186,43 @@ def scenario(root,origin,upstream):
     print(json.dumps({"syntheticPilot":"pass","existingPeerConvergence":convergence,
                       "release1":expected,"release2":r2["canonicalCommit"],"clientCommit":incoming}),flush=True)
 
+# Shared by the read-only preflight and the explicitly hosted-CI-only preparation.
+FORBIDDEN_CONFIG = (
+    r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|"
+    r"core\.(hookspath|fsmonitor|attributesfile|worktree)|filter\..+|extensions\.worktreeconfig)$"
+)
+
+def unsafe_config_categories(names):
+    categories=set()
+    for name in names:
+        key=name.lower()
+        if key.startswith("url."):category="URL rewrite"
+        elif key.startswith("include"):category="configuration include"
+        elif key.startswith("remote."):category="inherited remote"
+        elif key.startswith("filter."):category="external filter"
+        elif key=="core.hookspath":category="hook path"
+        elif key=="core.fsmonitor":category="filesystem monitor"
+        elif key=="core.attributesfile":category="custom attributes"
+        elif key in ("core.worktree","extensions.worktreeconfig"):category="worktree"
+        else:category="unclassified configuration"
+        categories.add(category)
+    return ", ".join(sorted(categories))
+
+def blocked_config_names(root):
+    # Literal settings must be inspected even if a conditional include is inactive.
+    # An empty init template does not neutralize inherited Git configuration.
+    code,names=git(root,"config","--no-includes","--name-only","--get-regexp",
+                   FORBIDDEN_CONFIG,allow_failure=True)
+    check(code in (0,1),"Git configuration inspection failed; review configuration")
+    return names.splitlines() if code==0 else []
+
 def preflight_config(root):
-    # Inspect literal include paths, even if an includeIf condition is inactive
-    # outside a repository but could activate inside a generated checkout.
-    # No inherited remote.* settings are expected in a disposable pilot; URLs,
-    # push URLs, refspecs and custom transport commands must all be local.
-    # Reject inherited hook/filter/monitor commands and custom attributes or
-    # worktree paths; an empty init template does not neutralize global config.
-    code,_=git(root,"config","--no-includes","--get-regexp",
-               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|core\.(hookspath|fsmonitor|attributesfile|worktree)|filter\..+|extensions\.worktreeconfig)$",
-               allow_failure=True)
-    check(code==1,"Git configuration includes, URL rewrites, inherited remote settings, hooks, monitors, filters, attributes or worktree config require review")
+    names=blocked_config_names(root)
+    if names:
+        raise RuntimeError("Pilot assertion failed: Git configuration includes, URL rewrites, "
+                           "inherited remote settings, hooks, monitors, filters, attributes "
+                           "or worktree config require review. Categories: "
+                           +unsafe_config_categories(names))
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
