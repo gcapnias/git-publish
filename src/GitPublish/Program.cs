@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.7";
+    internal const string Version = "0.1.0-alpha.8";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -35,6 +35,10 @@ internal static class Cli
                git publish push --dry-run | --approve <plan-id> [--backup <private-directory>]
         recover Inspect or resume interrupted preparation or publication.
                git publish recover [--resume | --abandon] [--backup <private-directory>] [--json]
+        skill   Inspect or manage the bundled user-level coding-agent skill.
+               git publish skill list | show [--json]
+               git publish skill status [--agent codex|claude] [--home PATH] [--json]
+               git publish skill install|upgrade|uninstall --agent codex|claude [--home PATH] [--json]
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -50,6 +54,7 @@ internal static class Cli
             Console.WriteLine(Version);
             return 0;
         }
+        if (args[0] == "skill") return AgentSkill.Run(args);
         if (args[0] is "verify" or "hooks" or "hook" or "notes" or "scanner") return await CommitSafety.RunAsync(args);
         if(args[0] is "status" or "import" or "release" or "diff")return await Synchronization.RunAsync(args);
         if (args[0] is "push" or "recover") return await Publication.RunAsync(args);
