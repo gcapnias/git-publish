@@ -10,7 +10,7 @@ Requirements:
 - Native Git on PATH. The validation matrix is Windows and Ubuntu, with Git 2.56.1 used in the experiments. macOS and other Git versions are not certified.
 - Python 3.12 only for the test scripts; the runtime tool has no Python or third-party package dependency.
 - Trusted locally installed Gitleaks for production-oriented scans; the basic scanner is not an exhaustive secret detector.
-- Access to **private** GitPublish source or the authenticated GitHub Actions preview artifact.
+- Access to the reviewed GitPublish source.
 
 ### Build and install from the private source repository (PowerShell)
 
@@ -25,7 +25,7 @@ git publish --help
 
 Build from the reviewed main branch after M5 is merged; verify the exact version before installing. The NuGet configuration restricts package resolution to the local artifacts directory. On Linux, run the same Git and dotnet commands from a terminal (use `cd` instead of `Set-Location`). Ensure the .NET global tools directory is on PATH (Windows: `%USERPROFILE%\.dotnet\tools`; Linux: `$HOME/.dotnet/tools`). Restart the terminal if needed. If already installed, use `dotnet tool update --global --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish` rather than install.
 
-Alternatively download the `GitPublish-0.1.0-alpha.8` artifact from the successful private GitHub Actions agent-readiness job for the reviewed commit, after the complete CI matrix passes and the operator approves use. Extract the .nupkg into a trusted local directory; create a NuGet.Config in the same directory containing:
+Historical private CI artifacts may be retained as evidence, but preview artifact upload is disabled in the public repository. Prefer building from the reviewed source as above. If an operator has independently verified a matching trusted package for the reviewed commit, use it only after the complete CI matrix passes and the operator approves use. Extract the .nupkg into a trusted local directory; create a NuGet.Config in the same directory containing:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -37,7 +37,7 @@ Alternatively download the `GitPublish-0.1.0-alpha.8` artifact from the successf
 </configuration>
 ```
 
-From that directory run `dotnet tool install --global --configfile NuGet.Config --version 0.1.0-alpha.8 GitPublish`. Use the update form for an existing installation. CI artifacts are private repository artifacts with limited retention, **not** a public NuGet feed or a stable release. Do not select an untrusted public package of the same name.
+From that directory run `dotnet tool install --global --configfile NuGet.Config --version 0.1.0-alpha.8 GitPublish`. Use the update form for an existing installation. Historical CI artifacts have limited retention and are **not** a public NuGet feed or a stable release. Do not select an untrusted public package of the same name.
 
 ## 2. Install the built-in agent skill
 
@@ -164,7 +164,7 @@ Resume only the inspected and approved interrupted operation. The tool revalidat
 ## 7. Production deployment gate (not yet certified)
 
 - [ ] Use a private test pair on the intended actual Git hosts before any client deployment. GitHub's private synthetic ref probe passed atomic branch/notes/state updates and CAS; two actual distinct hosted repositories and Azure DevOps are not end-to-end certified.
-- [ ] Protect private state branch `refs/heads/gitpublish-state` against deletion, rewrites and uncontrolled writers. Confirm branch/notes/state atomic updates with the actual publishing identity. The current GitPublish private repository's ruleset API reported a required plan upgrade; do not make a repository public to enable protections.
+- [ ] Protect private state branch `refs/heads/gitpublish-state` against deletion, rewrites and uncontrolled writers. Confirm branch/notes/state atomic updates with the actual publishing identity. The historical private repository's ruleset API reported a required plan upgrade; do not make a private target repository public to enable protections.
 - [ ] Use separate least-privilege private and public publishing credentials; prevent direct corporate-to-public pushes by permissions. Client access must not include private refs, objects or backup copies.
 - [ ] Review policy with the corporation: forbidden historical paths/blobs and metadata, copied/renamed content, unsupported binary/LFS/symlink/submodule/executable paths, normal Git operations, and independent secret scanning. The bounded scanner and exact-blob checks are not complete DLP.
 - [ ] Test client advancement, claim contention, rejected atomic updates, process termination, local backup restore and operator fencing. Dirty partial checkout repair, power-loss guarantees and backup-free orphan recovery are still open.

@@ -1,0 +1,12 @@
+name: GitPublish M6 hosted GitHub pilot (disabled)
+# Archived workflow entry point; historical results and the exact implementation
+# are linked in docs/GITPUBLISH-M6-RESULTS.md. No credential or checkout is used.
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  github-pilot:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Hosted pilot is disabled pending authenticated isolated public transport."
