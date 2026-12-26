@@ -2,7 +2,7 @@
 
 GitPublish is an experimental .NET 10 Git subcommand. It keeps the existing private corporate `origin` and pairs a separate public object store with the client/public `upstream`. Normal commits are private development history; only explicitly approved canonical release snapshots are published.
 
-## 1. Install the private preview
+## 1. Install the development preview
 
 Requirements:
 
@@ -12,7 +12,7 @@ Requirements:
 - Trusted locally installed Gitleaks for production-oriented scans; the basic scanner is not an exhaustive secret detector.
 - Access to the reviewed GitPublish source.
 
-### Build and install from the private source repository (PowerShell)
+### Build and install from the reviewed source repository (PowerShell)
 
 ```powershell
 git clone --branch main https://github.com/gcapnias/git-publish.git
@@ -23,7 +23,7 @@ git publish --version
 git publish --help
 ```
 
-Build from the reviewed main branch after M5 is merged; verify the exact version before installing. The NuGet configuration restricts package resolution to the local artifacts directory. On Linux, run the same Git and dotnet commands from a terminal (use `cd` instead of `Set-Location`). Ensure the .NET global tools directory is on PATH (Windows: `%USERPROFILE%\.dotnet\tools`; Linux: `$HOME/.dotnet/tools`). Restart the terminal if needed. If already installed, use `dotnet tool update --global --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish` rather than install.
+Build from the reviewed public main branch; verify the exact version before installing. The NuGet configuration restricts package resolution to the local artifacts directory. On Linux, run the same Git and dotnet commands from a terminal (use `cd` instead of `Set-Location`). Ensure the .NET global tools directory is on PATH (Windows: `%USERPROFILE%\.dotnet\tools`; Linux: `$HOME/.dotnet/tools`). Restart the terminal if needed. If already installed, use `dotnet tool update --global --configfile tests/product/NuGet.Config --version 0.1.0-alpha.8 GitPublish` rather than install.
 
 Historical private CI artifacts may be retained as evidence, but preview artifact upload is disabled in the public repository. Prefer building from the reviewed source as above. If an operator has independently verified a matching trusted package for the reviewed commit, use it only after the complete CI matrix passes and the operator approves use. Extract the .nupkg into a trusted local directory; create a NuGet.Config in the same directory containing:
 
@@ -72,7 +72,7 @@ Current official location specifications: [Codex skills](https://developers.open
 
 ## 3. Prepare the corporate project
 
-Use disposable private/public repositories for initial evaluation. A production pairing needs reviewed hosting protections. Corporate `origin` must already exist, with a clean branch and committed policy. Create `.gitpublishignore` **before initialization** and commit it privately. Example:
+Use disposable private/public repositories with local bare remotes for initial evaluation. Authenticated isolated hosted upstream transport is not certified for the current preview. A production pairing needs reviewed hosting protections. Corporate `origin` must already exist, with a clean branch and committed policy. Create `.gitpublishignore` **before initialization** and commit it privately. Example:
 
 ```text
 /.beads/
@@ -107,7 +107,7 @@ git publish scanner configure --executable <absolute-path-to-gitleaks>
 git publish verify --json
 ```
 
-M1 currently supports absolute local bare paths or HTTPS URLs without embedded credentials. For unrelated, divergent, or unsafe histories, check the initialization disposition; do not force pairing or overwrite an existing client repo.
+Initialization accepts absolute local bare paths or HTTPS URLs without embedded credentials; use local bare paths for this preview evaluation. Authenticated hosted upstream operation remains an open gate. For unrelated, divergent, or unsafe histories, check the initialization disposition; do not force pairing or overwrite an existing client repo.
 
 ## 4. Work as usual
 
@@ -131,7 +131,9 @@ If no notes ref exists, use the allowed ordinary private branch push. Do not att
 
 ## 5. Synchronize client changes and publish snapshots
 
-Import upstream changes on the initialized branch, with a clean tree:
+If upstream is empty, skip import and prepare the first release as described below. An empty upstream has no public commit to import and the import preview cannot produce a plan ID.
+
+When upstream contains changes to integrate, import them on the initialized branch, with a clean tree:
 
 ```powershell
 git publish import --dry-run --json
@@ -170,6 +172,6 @@ Resume only the inspected and approved interrupted operation. The tool revalidat
 - [ ] Test client advancement, claim contention, rejected atomic updates, process termination, local backup restore and operator fencing. Dirty partial checkout repair, power-loss guarantees and backup-free orphan recovery are still open.
 - [ ] Keep backups encrypted and access-controlled; check restore access and retention, scanner path identity and exact remote identity. Never put backups in a public repo or cloud sync location visible to clients.
 - [ ] Roll out to a pilot team with human-reviewed plan approvals and native hooks. Skills provide instructions only; they are not security controls.
-- [ ] Keep the product package private and version-pinned until explicit distribution/release approval. No public NuGet publication is performed by this milestone.
+- [ ] Keep the preview package version-pinned and do not distribute it as a production release until explicit distribution/release approval. No public NuGet release is available.
 
 Official references: [Git push](https://git-scm.com/docs/git-push), [Git hooks](https://git-scm.com/docs/githooks), [GitHub rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets), [.NET tool install](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-tool-install).
