@@ -1,6 +1,6 @@
 # M4 — Durable remote publication
 
-Version: 0.1.0-alpha.6. The original implementation on the experimental development branch passed bounded distributed-publication acceptance on Windows and Linux. The reviewed integration on M3 requires fresh CI; historical evidence below is not acceptance of the integrated PR. Local preparation recovery and production hosting readiness remain open.
+Version: 0.1.0-alpha.6. The original implementation on the experimental development branch passed bounded distributed-publication acceptance on Windows and Linux. The reviewed integration on M3 (PR #53) passed all four CI workflows at `037c3308d607c5087ead28ccb6fd32011c7cafb9` and was merged; historical development-branch evidence remains below. Local preparation recovery and production hosting readiness remain open.
 
 ## Workflow
 
@@ -11,7 +11,7 @@ Version: 0.1.0-alpha.6. The original implementation on the experimental developm
 5. The corporate branch, `refs/notes/gitpublish`, and state phase advance together using an atomic private push. The public push starts only after all three private refs match the expected stage.
 6. Only the exact canonical SHA from a fresh isolated clone of the verified public object store is pushed to upstream. The M1–M3 public transport restrictions remain in effect; paired or corporate transport configuration is not reused. After both remotes are observed at their expected targets, a final state commit completes the claim and the local journal is removed.
 
-All updates independently require a fast-forward or creation. Explicit Git expected-old leases are used as CAS guards, **not as permission to rewrite** history. No forced non-fast-forward or deletion is authorized. The explicit protocol uses `--no-verify` to avoid recursively invoking its own native guard for special state/atomic refspecs; chained native pre-push hooks are not executed for this operation. Server-side hooks and protections still govern it. Tags and submodule pushes are disabled.
+All updates independently require a fast-forward or creation. Explicit Git expected-old leases are used as CAS guards, **not as permission to rewrite** history. No forced non-fast-forward or deletion is authorized. The alpha.6 protocol used `--no-verify` for controlled publication. Alpha.7 (M4.1) refuses native pushes during pending publication. A controlled atomic private push validates the journal and actual ref stream, invokes the chained user pre-push hook in its one-invocation hook path, and preserves public isolation in a fresh template-free clone. Server-side hooks and protections still govern it. Tags and submodule pushes are disabled.
 
 ## Recovery
 
@@ -89,3 +89,5 @@ Dedicated durability jobs 157844082517 (Ubuntu) and 157844082604 (Windows) compl
 All pre-M4 product regressions passed on both platforms in the original implementation run; the corrected run also passed the full Ubuntu smoke job and its Windows regression rerun was still executing at the time of this report. All remotes in these tests were disposable bare repositories.
 
 Recommendation: M4.1 should address interrupted local preparation, orphan-owner reviewed recovery, server-side protections and a provider-backed private test before M5 agent onboarding. Do not equate this bounded experimental acceptance with production readiness.
+
+M4.1 extends preparation recovery and private recovery copies; see [M4.1 results and limitations](GITPUBLISH-M4.1-RESULTS.md).

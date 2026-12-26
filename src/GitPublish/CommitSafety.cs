@@ -46,7 +46,13 @@ internal static class CommitSafety
             if(cmd=="hook")
             {
                 if(args.Length<2||!HookNames.Contains(args[1])) throw new InitException("Unknown hook.",2);
-                var ctx=await Open(directory);
+                var ctx=await Open(directory,args[1]=="pre-push");
+                if(args[1]=="pre-push")
+                {
+                    if(File.Exists(Path.Combine(ctx.Common,"gitpublish","sync.pending.json")))throw new InitException("Preparation incomplete; recover first.",6);
+                    if(File.Exists(Path.Combine(ctx.Common,"gitpublish","publication.json")))
+                        throw new InitException("Publication incomplete; native push cannot establish atomicity. Use git publish recover --resume.",6);
+                }
                 return await Hook(ctx,args[1],args[2..]);
             }
             string? action=cmd is "hooks" or "notes" or "scanner" ? args.ElementAtOrDefault(1) : null;
@@ -69,7 +75,7 @@ internal static class CommitSafety
             if(cmd=="hooks" && action=="uninstall")
             {
                 var (_,_,common)=await Locate(directory);
-                if(File.Exists(Path.Combine(common,"gitpublish","publication.json")))throw new InitException("Publication incomplete; recover before uninstalling hooks.",6);
+                if(File.Exists(Path.Combine(common,"gitpublish","publication.json"))||File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Publication or preparation incomplete; recover before uninstalling hooks.",6);
                 ManageHooks(common,false,false);
                 Print(new {ok=true, installed=false},json);
                 return 0;
@@ -117,7 +123,7 @@ internal static class CommitSafety
     internal static async Task<Context> Open(string directory,bool allowPending=false)
     {
         var (root,gitDir,common)=await Locate(directory);
-        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete M3 operation; inspect status and preserve state for recovery.",6);
+        if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","sync.pending.json")))throw new InitException("Incomplete preparation; use git publish recover.",6);
         if(!allowPending&&File.Exists(Path.Combine(common,"gitpublish","publication.json")))throw new InitException("Incomplete publication; use git publish recover.",6);
         var state=JsonSerializer.Deserialize<Initialization.State>(File.ReadAllText(Path.Combine(common,"gitpublish","state.json")),
             new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InitException("Invalid pairing state.");
@@ -192,6 +198,25 @@ internal static class CommitSafety
         }
         return retained.SequenceEqual(expectedEntries);
     }
+    internal static string? PublicationUserHook(Context c)
+    {
+        string folder=Path.Combine(c.Common,"hooks");
+        string path=Path.Combine(folder,"pre-push"), backup=path+".gitpublish-user";
+        if(Directory.Exists(folder)&&(File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)
+            throw new InitException("Linked hook directory unsupported.",6);
+        foreach(string file in new[]{path,backup})
+            if(Directory.Exists(file)||File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
+                throw new InitException("Linked or invalid pre-push hook.",6);
+        string? text=File.Exists(path)?File.ReadAllText(path):null;
+        bool backed=File.Exists(backup);
+        if(backed&&text!=Script("pre-push",true)||text==Script("pre-push",true)&&!backed)
+            throw new InitException("Interrupted or modified pre-push hook chain; review required.",6);
+        bool managed=text==LegacyScript("pre-push")||text==Script("pre-push",false)||text==Script("pre-push",true);
+        if(!managed||!OperatingSystem.IsWindows()&&(File.GetUnixFileMode(path)&UnixFileMode.UserExecute)==0)
+            throw new InitException("An intact, executable GitPublish pre-push hook is required; install or restore the managed hook before publication.",6);
+        return backed?backup:null;
+    }
+
     private static void ManageHooks(string common,bool install,bool chain)
     {
         string folder=Path.Combine(common,"hooks");
@@ -493,7 +518,16 @@ internal static class CommitSafety
     }
     internal static void ReserveIntegrationNote(Context c,Dictionary<string,string> map)
         => ValidateNoteCapacity(map,c.Head.Length);
-    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    internal static async Task<string> PrepareNote(Context c,string? current,string target)
+    {
+        var map=await ReadNotes(c,current);
+        if(map.ContainsKey(target))throw new InitException("Integration already has a note before preparation.");
+        var blob=await Git.RunInputAsync(c.Root,NoteText,"hash-object","-w","--stdin");
+        if(blob.ExitCode!=0||!Oid(Git.WithoutFinalLf(blob.Output)))throw new InitException("Cannot create note blob.");
+        map.Add(target,Git.WithoutFinalLf(blob.Output));
+        return await BuildNotes(c,map,current,null);
+    }
+    private static async Task<string> BuildNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
     {
         // Use the identical capacity calculation as synchronization preview.
         ValidateNoteCapacity(map);
@@ -504,7 +538,11 @@ internal static class CommitSafety
         var args=new List<string>{"-c","i18n.commitEncoding=UTF-8","commit-tree",Git.WithoutFinalLf(tree.Output),"-m","GitPublish private notes","--no-gpg-sign"};
         if(current is not null)args.AddRange(["-p",current]);
         if(incoming is not null)args.AddRange(["-p",incoming]);
-        string next=await Initialization.Read(c.Root,args.ToArray());
+        return await Initialization.Read(c.Root,args.ToArray());
+    }
+    private static async Task WriteNotes(Context c,Dictionary<string,string> map,string? current,string? incoming)
+    {
+        string next=await BuildNotes(c,map,current,incoming);
         var update=await Git.RunAsync(c.Root,"update-ref",NotesRef,next,current??new string('0',next.Length));
         if(update.ExitCode!=0)throw new NotesRaceException();
     }

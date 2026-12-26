@@ -172,6 +172,8 @@ internal static class Publication
     }
     private static async Task ValidateJournal(CommitSafety.Context c,Journal j)
     {
+        if(Load(PathFor(c))!=j||await CommitSafety.Ref(c.Root,Pin(j))!=j.Complete)
+            throw Stop("Publication journal or pinned state changed; preserve journal for review.");
         if(await LocalPlan(c,j.Plan.Before)!=j.Plan)throw Stop("Local plan or destination changed. Preserve journal for review.");
         foreach(var (oid,stage,parent) in new[]{(j.Claim,"claimed",j.Plan.Before.State),(j.PrivatePushed,"private-pushed",j.Claim),(j.Complete,"complete",j.PrivatePushed)})
         {
@@ -181,19 +183,67 @@ internal static class Publication
                 throw Stop("Journal state object does not match expected operation.");
         }
     }
-    private static async Task Push(string repo,string remote,bool atomic,params (string Ref,string? Old,string New)[] updates)
+    private static string ShellQuote(string value)=>"'"+value.Replace("'","'\\''")+"'";
+    private static string ShellPath(string value)=>ShellQuote(OperatingSystem.IsWindows()?value.Replace('\\','/'):value);
+
+    private static async Task Push(CommitSafety.Context c,Journal j,string expectedStage)
     {
-        // Explicit leases implement expected-old CAS; separately require fast-forward for EVERY update.
-        // No non-fast-forward or deletion is permitted, even with a lease.
-        foreach(var u in updates)await FastForward(repo,u.Old,u.New);
-        foreach(var u in updates)
-            if(await Probe(repo,remote,u.Ref)!=u.Old)throw Stop("Remote ref changed before push; preserve journal.");
-        var args=new List<string>{"push","--no-verify","--no-follow-tags","--recurse-submodules=no","--no-signed"};
-        if(atomic)args.Add("--atomic");
-        foreach(var u in updates)args.Add("--force-with-lease="+u.Ref+":"+(u.Old??""));
-        args.Add(remote);
-        foreach(var u in updates)args.Add(u.New+":"+u.Ref);
-        if((await Git.RunAsync(repo,args.ToArray())).ExitCode!=0)throw Stop("Remote push rejected or interrupted; inspect recovery status.");
+        // Only this in-process path can construct a publication push. The installed
+        // native guard always rejects a pending journal: hook stdin alone cannot
+        // distinguish an atomic push from a non-atomic one.
+        c=await CommitSafety.Open(c.Root,true);
+        await ValidateJournal(c,j);
+        var p=j.Plan;
+        var current=await Observe(c);
+        if(Stage(j,current)!=expectedStage)throw Stop("Remote publication stage changed before push.");
+        (string Ref,string? Old,string New)[] updates=expectedStage switch
+        {
+            "before-claim" when j.ClaimAttempted==true=>[(State,p.Before.State,j.Claim)],
+            "claimed"=>[(Branch(c),p.Before.Corporate,p.Corporate),(Notes,p.Before.Notes,p.Notes),(State,j.Claim,j.PrivatePushed)],
+            "public-pushed"=>[(State,j.PrivatePushed,j.Complete)],
+            _=>throw Stop("Publication does not authorize a private push at this stage.")
+        };
+        foreach(var u in updates)await FastForward(c.Root,u.Old,u.New);
+        string? userHook=CommitSafety.PublicationUserHook(c);
+        // An owned, one-invocation hook directory avoids any alternate authorization
+        // argument or environment token in the installed managed hook. Validate the
+        // real Git input, then run the original user hook with that same stream.
+        string hooks=Path.Combine(c.Common,"gitpublish","controlled-push-"+Guid.NewGuid().ToString("N"));
+        if(Directory.Exists(hooks)||File.Exists(hooks))throw Stop("Controlled hook directory already exists.");
+        if(OperatingSystem.IsWindows())Directory.CreateDirectory(hooks);
+        else Directory.CreateDirectory(hooks,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        bool retain=false;
+        try
+        {
+            var rows=updates.Where(u=>u.Old!=u.New)
+                .Select(u=>u.New+" "+u.New+" "+u.Ref+" "+(u.Old??new string('0',u.New.Length)))
+                .Order(StringComparer.Ordinal);
+            File.WriteAllText(Path.Combine(hooks,"expected"),string.Join("\n",rows)+"\n",new UTF8Encoding(false));
+            // Preserve a snapshot of the exact approved journal across the user hook.
+            File.Copy(PathFor(c),Path.Combine(hooks,"journal"));
+            string script="#!/bin/sh\nset -eu\numask 077\ndir="+ShellPath(hooks)+"\n"+
+                "[ \"$#\" -eq 2 ] && [ \"$1\" = origin ] && [ \"$2\" = "+ShellQuote(c.Origin)+" ] || exit 1\n"+
+                "cat > \"$dir/actual\"\nLC_ALL=C sort \"$dir/actual\" > \"$dir/sorted\"\n"+
+                "cmp -s \"$dir/expected\" \"$dir/sorted\" || exit 1\n";
+            if(userHook is not null)
+                script+="user="+ShellPath(userHook)+"\nif [ -x \"$user\" ]; then \"$user\" \"$@\" < \"$dir/actual\" || exit $?; fi\n";
+            script+="cmp -s \"$dir/journal\" "+ShellPath(PathFor(c))+" || exit 1\n"+
+                "[ \"$(git rev-parse --verify HEAD)\" = "+ShellQuote(p.Corporate)+" ] || exit 1\n"+
+                "[ \"$(git rev-parse --verify "+Notes+")\" = "+ShellQuote(p.Notes)+" ] || exit 1\n"+
+                "[ \"$(git rev-parse --verify "+Pin(j)+")\" = "+ShellQuote(j.Complete)+" ] || exit 1\n";
+            string hook=Path.Combine(hooks,"pre-push");
+            File.WriteAllText(hook,script,new UTF8Encoding(false));
+            if(!OperatingSystem.IsWindows())File.SetUnixFileMode(hook,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            if(Load(PathFor(c))!=j||await Observe(c)!=current)throw Stop("Journal or remote refs changed before atomic push.");
+            var args=new List<string>{"-c","core.hooksPath="+hooks,"push","--atomic","--no-follow-tags","--recurse-submodules=no","--no-signed"};
+            foreach(var u in updates)args.Add("--force-with-lease="+u.Ref+":"+(u.Old??""));
+            args.Add("origin");
+            foreach(var u in updates)args.Add(u.New+":"+u.Ref);
+            if((await Git.RunAsync(c.Root,args.ToArray())).ExitCode!=0)
+                throw Stop("Remote atomic push rejected or interrupted; inspect recovery status.");
+        }
+        catch(GitTerminationException){retain=true;throw;}
+        finally{if(!retain)Initialization.DeleteOwned(hooks);}
     }
     private static async Task PushPublic(CommitSafety.Context c,Plan p)
     {
@@ -214,7 +264,7 @@ internal static class Publication
             await FastForward(isolated,p.Before.Public,p.Public);
             if(await Initialization.Probe(scratch,url,c.State.Branch)!=p.Before.Public)
                 throw Stop("Upstream changed before push; preserve journal.");
-            var result=await Git.RunPublicAsync(scratch,"-C",isolated,"push","--no-verify","--no-follow-tags",
+            var result=await Git.RunPublicAsync(scratch,"-C",isolated,"push","--no-follow-tags",
                 "--recurse-submodules=no","--no-signed","--force-with-lease="+Branch(c)+":"+(p.Before.Public??""),
                 "--",url,p.Public+":"+Branch(c));
             if(result.ExitCode!=0)throw Stop("Public push rejected or interrupted; inspect recovery status.");
@@ -255,14 +305,17 @@ internal static class Publication
                         j=j with {ClaimAttempted=true};
                         Persist(PathFor(c),j,replace:true);
                     }
-                    await Push(c.Root,"origin",true,(State,p.Before.State,j.Claim));break;
+                    await Push(now,j,"before-claim");break;
                 case "claimed":
-                    await Push(c.Root,"origin",true,(Branch(c),p.Before.Corporate,p.Corporate),(Notes,p.Before.Notes,p.Notes),(State,j.Claim,j.PrivatePushed));break;
+                    await Push(now,j,"claimed");break;
                 case "private-pushed":
+                    _=CommitSafety.PublicationUserHook(now);
+                    await ValidateJournal(now,j);
                     await PushPublic(now,p);break;
                 case "public-pushed":
-                    await Push(c.Root,"origin",true,(State,j.PrivatePushed,j.Complete));break;
+                    await Push(now,j,"public-pushed");break;
                 case "complete":
+                    await ValidateJournal(now,j);
                     File.Delete(PathFor(c));
                     await Git.RunAsync(c.Root,"update-ref","-d",Pin(j),j.Complete);return;
                 default:throw Stop("Unexpected remote refs; no automatic recovery or claim takeover.");
@@ -275,7 +328,7 @@ internal static class Publication
         try
         {
             string cmd=args[0],root=Environment.CurrentDirectory;
-            string? approval=null;bool preview=false,resume=false,abandon=false,repo=false,jsonSeen=false;
+            string? approval=null,backup=null;bool preview=false,resume=false,abandon=false,repo=false,jsonSeen=false;
             for(int i=1;i<args.Length;i++)
                 switch(args[i])
                 {
@@ -283,14 +336,18 @@ internal static class Publication
                     case "--json" when !jsonSeen:jsonSeen=true;break;
                     case "--dry-run" when cmd=="push"&&!preview:preview=true;break;
                     case "--approve" when cmd=="push"&&approval is null&&i+1<args.Length&&!args[i+1].StartsWith('-'):approval=args[++i];break;
+                    case "--backup" when backup is null&&i+1<args.Length&&!args[i+1].StartsWith('-'):backup=args[++i];break;
                     case "--resume" when cmd=="recover"&&!resume:resume=true;break;
                     case "--abandon" when cmd=="recover"&&!abandon:abandon=true;break;
                     default:throw new InitException("Invalid publication arguments.",2);
                 }
-            if(cmd=="push"&&preview==(approval is not null)||resume&&abandon)throw new InitException("Choose exactly one publication action.",2);
+            if(cmd=="push"&&preview==(approval is not null)||resume&&abandon||backup is not null&&(preview||cmd=="recover"&&!resume))throw new InitException("Choose exactly one publication action.",2);
             var c=await CommitSafety.Open(root,cmd=="recover");
             if(File.Exists(Path.Combine(c.Common,"gitpublish","sync.pending.json")))
-                throw Stop("Local M3 preparation was interrupted; preserve scratch and obtain reviewed recovery.");
+            {
+                if(cmd!="recover"||abandon||backup is not null)throw Stop("Resume or inspect the local preparation before publication.");
+                await Synchronization.RecoverPreparation(c,resume,json);return 0;
+            }
             string path=PathFor(c);
             if(cmd=="recover"&&!resume&&!abandon)
             {
@@ -300,6 +357,7 @@ internal static class Publication
             }
             if(cmd=="push"&&preview)
             {
+                _=CommitSafety.PublicationUserHook(c);
                 var p=await LocalPlan(c,await Observe(c));
                 Print(new{ok=true,planId=Id(p),plan=p,applied=false},json);return 0;
             }
@@ -308,6 +366,7 @@ internal static class Publication
             Journal journal;
             if(cmd=="push")
             {
+                _=CommitSafety.PublicationUserHook(c);
                 var p=await LocalPlan(c,await Observe(c));
                 if(approval!=Id(p))throw new InitException("Plan changed or approval ID is incorrect.");
                 if(p.Before.State is string old)
@@ -317,6 +376,11 @@ internal static class Publication
                     if(prior.Stage!="complete"||prior.Plan.OriginId!=p.OriginId||prior.Plan.UpstreamId!=p.UpstreamId||
                         prior.Plan.Branch!=p.Branch||prior.Plan.Policy!=p.Policy)
                         throw Stop("Private claim is active or belongs to a different pairing; no automatic takeover.");
+                    if(p.Before.Corporate is null||p.Before.Notes is null||p.Before.Public is null)
+                        throw Stop("Previously completed branch or notes disappeared.");
+                    await FastForward(c.Root,prior.Plan.Corporate,p.Before.Corporate);
+                    await FastForward(c.Root,prior.Plan.Notes,p.Before.Notes);
+                    await FastForward(Synchronization.Pair(c),prior.Plan.Public,p.Before.Public);
                 }
                 string owner=Guid.NewGuid().ToString("N");
                 string claim=await MakeState(c,p,owner,"claimed",p.Before.State);
@@ -351,6 +415,23 @@ internal static class Publication
                         throw Stop("Cannot abandon an acquired or uncertain claim; preserve journal.");
                 }
                 File.Delete(path);await Git.RunAsync(c.Root,"update-ref","-d",Pin(journal),journal.Complete);Print(new{ok=true,abandoned=true},json);return 0;
+            }
+            if(backup is not null)
+            {
+                await ValidateJournal(c,journal);
+                // Do not expose a usable recovery journal claiming no attempt: either
+                // copy can later submit the same claim. Mark the original uncertain first.
+                await RecoveryCopy.Create(c,backup,copyJournal=>
+                {
+                    if(journal.ClaimAttempted!=true)
+                    {
+                        journal=journal with {ClaimAttempted=true};
+                        Persist(path,journal,replace:true);
+                    }
+                    Persist(copyJournal,journal);
+                });
+                var restored=await CommitSafety.Open(backup,true);
+                await ValidateJournal(restored,Load(PathFor(restored)));
             }
             await Resume(c,journal);
             Print(new{ok=true,applied=true,operation=journal.Operation,canonicalCommit=journal.Plan.Public,privateCommit=journal.Plan.Corporate},json);return 0;
