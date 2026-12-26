@@ -30,7 +30,7 @@ flowchart LR
     L <--> O[upstream: client or public remote]
 ```
 
-## Current status: M5 agent onboarding preview
+## Current status: M6 synthetic pilot completed
 
 The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation, reviewed upstream import, and explicit durable remote publication, recovery and user-level coding-agent skills. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
@@ -170,6 +170,8 @@ Build the preview package from trusted reviewed source. Historical CI artifacts 
 See the [real-world pilot and production validation guide](docs/GITPUBLISH-M6-PILOT.md) for the synthetic multi-developer harness, historical hosted test evidence, current hosted-mode refusal and interactive agent acceptance rubric.
 
 [M6 cross-platform results and remaining deployment gates](docs/GITPUBLISH-M6-RESULTS.md).
+
+[Final implementation and history reconciliation audit](docs/GITPUBLISH-RECONCILIATION.md).
 
 ## License
 

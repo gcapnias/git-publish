@@ -28,6 +28,8 @@ M5 is a preview usability milestone, not a declaration of production certificati
 
 ### Historical development-branch CI results (2026-12-22)
 
+Original implementation commit: `7597a2f45f23c92b1b2d54a668cc129a9f1d1856`.
+
 | Check | Ubuntu | Windows |
 |---|---|---|
 | Installed skill lifecycle and ownership safeguards | PASS | PASS |

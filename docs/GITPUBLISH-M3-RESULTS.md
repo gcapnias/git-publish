@@ -1,6 +1,8 @@
 # M3 — Snapshot preparation and public import
 
-Version: 0.1.0-alpha.5. Historical bounded M3 acceptance passed on Windows and Linux; this PR reintegrates M3 onto the reviewed PR #32 baseline and requires fresh CI.
+Version: 0.1.0-alpha.5. Historical bounded M3 acceptance passed on Windows and Linux; integration onto the reviewed PR #32 baseline completed.
+
+Integrated [PR #39](https://github.com/gcapnias/git-publish/pull/39) passed [GitPublish feasibility review regression](https://github.com/gcapnias/git-publish/actions/runs/51798313454), [GitPublish product smoke tests](https://github.com/gcapnias/git-publish/actions/runs/51798313448), [GitPublish Windows feasibility](https://github.com/gcapnias/git-publish/actions/runs/51798313481) at reviewed head `098be6c42ca69bcc1bd07ecc3e5416b32e8d9453` and merged as `1abb50c292146875e97936d535b2143655983674`. Historical development evidence below is separate.
 
 ## Scope
 
