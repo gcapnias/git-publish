@@ -34,7 +34,7 @@ Local mode creates two disposable bare repositories, two developer checkouts,
 one client checkout and fresh audit clones. It uses no hosted repository.
 For retained diagnostic data, add `--workspace D:\GitPublishPilot\local-01`
 where the absolute destination does not yet exist (its parent must exist).
-The CI matrix runs local mode on Windows and Ubuntu on pull requests to main and pushes to main. It requires both syntheticPilot and existingPeerConvergence to report pass. The diagnostic fresh-checkout workaround cannot satisfy CI. No hosted credentials or artifact uploads are used. The preflight rejects Git configuration includes, URL rewrites, push refspecs and worktree configuration before creating the bare repositories. The separate preflight regression tests run without GitPublish installed.
+The CI matrix runs local mode on Windows and Ubuntu on pull requests to main and pushes to main. It requires both syntheticPilot and existingPeerConvergence to report pass. The diagnostic fresh-checkout workaround cannot satisfy CI. No hosted credentials or artifact uploads are used. The preflight rejects Git configuration includes, URL rewrites, inherited remote settings (including URL, push URL and push refspec for any remote name) and worktree configuration before creating the bare repositories. The separate preflight regression tests run without GitPublish installed.
 
 ## 3. GitHub hosted pilot — historical only
 

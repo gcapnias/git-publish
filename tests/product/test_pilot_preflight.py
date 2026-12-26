@@ -25,7 +25,7 @@ class PilotPreflightTests(unittest.TestCase):
                     git.assert_not_called()
                 self.assertFalse(workspace.exists())
 
-    def test_includes_and_rewrites_refused_before_setup(self):
+    def test_includes_rewrites_and_remote_settings_refused_before_setup(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
             home=root/"home";home.mkdir()
@@ -41,6 +41,12 @@ class PilotPreflightTests(unittest.TestCase):
                 "conditional": '[includeIf "gitdir:**/seed/"]\n\tpath = redirect.cfg\n',
                 "insteadOf": '[url "https://example.invalid/"]\n\tinsteadOf = https://github.com/\n',
                 "pushInsteadOf": '[url "https://example.invalid/"]\n\tpushInsteadOf = https://github.com/\n',
+                "origin_pushurl": '[remote "origin"]\n\tpushurl = https://example.invalid/remote.git\n',
+                "origin_url": '[remote "origin"]\n\turl = https://example.invalid/remote.git\n',
+                "upstream_pushurl": '[remote "upstream"]\n\tpushurl = https://example.invalid/remote.git\n',
+                "arbitrary_remote_push": '[remote "other"]\n\tpush = refs/heads/main:refs/heads/other\n',
+                "arbitrary_remote_url": '[remote "other"]\n\turl = https://example.invalid/remote.git\n',
+                "origin_receivepack": '[remote "origin"]\n\treceivepack = git-receive-pack\n',
             }
             with patch.dict(os.environ,{"HOME":str(home),"USERPROFILE":str(home),
                                         "XDG_CONFIG_HOME":str(xdg)}):
@@ -49,7 +55,7 @@ class PilotPreflightTests(unittest.TestCase):
                         config.write_text(contents,encoding="utf-8")
                         # Confirm native Git sees the fixture's literal directive.
                         code,raw=pilot.git(root,"config","--global","--no-includes","--get-regexp",
-                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof))$",
+                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof)|remote\..+)$",
                                            allow_failure=True)
                         self.assertEqual(code,0)
                         self.assertTrue(raw)

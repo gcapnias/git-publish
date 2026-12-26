@@ -189,10 +189,12 @@ def scenario(root,origin,upstream):
 def preflight_config(root):
     # Inspect literal include paths, even if an includeIf condition is inactive
     # outside a repository but could activate inside a generated checkout.
+    # No inherited remote.* settings are expected in a disposable pilot; URLs,
+    # push URLs, refspecs and custom transport commands must all be local.
     code,_=git(root,"config","--no-includes","--get-regexp",
-               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\.origin\.push|extensions\.worktreeconfig)$",
+               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|extensions\.worktreeconfig)$",
                allow_failure=True)
-    check(code==1,"Git configuration includes, URL rewrites, push refspecs or worktree config require review")
+    check(code==1,"Git configuration includes, URL rewrites, inherited remote settings or worktree config require review")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
