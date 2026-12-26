@@ -6,7 +6,7 @@ return await Cli.RunAsync(args);
 
 internal static class Cli
 {
-    internal const string Version = "0.1.0-alpha.5";
+    internal const string Version = "0.1.0-alpha.6";
     private const string Help = """
         GitPublish — private origin / public upstream
 
@@ -31,7 +31,10 @@ internal static class Cli
         release Preview/approve local canonical release preparation.
                git publish import|release --dry-run | --approve <plan-id> [--message TEXT]
         diff    Alias for release preview.
-        Remote publication and distributed recovery are reserved for M4.
+        push    Preview/approve publication of a prepared release.
+               git publish push --dry-run | --approve <plan-id>
+        recover Inspect or resume an interrupted publication.
+               git publish recover [--resume | --abandon] [--json]
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -49,6 +52,7 @@ internal static class Cli
         }
         if (args[0] is "verify" or "hooks" or "hook" or "notes" or "scanner") return await CommitSafety.RunAsync(args);
         if(args[0] is "status" or "import" or "release" or "diff")return await Synchronization.RunAsync(args);
+        if (args[0] is "push" or "recover") return await Publication.RunAsync(args);
         if (args[0] == "init") return await Initialization.RunAsync(args[1..]);
         if (args[0] != "doctor")
         {
