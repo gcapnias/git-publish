@@ -114,7 +114,9 @@ If no notes ref exists, use the allowed ordinary private branch push. Use `git p
 
 ### 4. Import upstream changes
 
-With a clean tree on the initialized branch, review and approve any incoming public changes:
+If your upstream is empty (for example, a newly created bare repository), skip this step and proceed to **Prepare and publish a release**. There is no public commit to import, so the import preview will not produce a plan ID.
+
+If upstream already contains changes to integrate, use a clean tree on the initialized branch to review and approve them:
 
 ```sh
 git publish import --dry-run --json

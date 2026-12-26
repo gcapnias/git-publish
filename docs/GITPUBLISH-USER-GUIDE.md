@@ -131,7 +131,9 @@ If no notes ref exists, use the allowed ordinary private branch push. Do not att
 
 ## 5. Synchronize client changes and publish snapshots
 
-Import upstream changes on the initialized branch, with a clean tree:
+If upstream is empty, skip import and prepare the first release as described below. An empty upstream has no public commit to import and the import preview cannot produce a plan ID.
+
+When upstream contains changes to integrate, import them on the initialized branch, with a clean tree:
 
 ```powershell
 git publish import --dry-run --json
