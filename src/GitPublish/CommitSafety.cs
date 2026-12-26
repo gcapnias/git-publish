@@ -51,7 +51,7 @@ internal static class CommitSafety
                 {
                     if(File.Exists(Path.Combine(ctx.Common,"gitpublish","sync.pending.json")))throw new InitException("Preparation incomplete; recover first.",6);
                     if(File.Exists(Path.Combine(ctx.Common,"gitpublish","publication.json")))
-                        return await Publication.AuthorizePush(ctx,args[2..]);
+                        throw new InitException("Publication incomplete; native push cannot establish atomicity. Use git publish recover --resume.",6);
                 }
                 return await Hook(ctx,args[1],args[2..]);
             }
@@ -198,6 +198,25 @@ internal static class CommitSafety
         }
         return retained.SequenceEqual(expectedEntries);
     }
+    internal static string? PublicationUserHook(Context c)
+    {
+        string folder=Path.Combine(c.Common,"hooks");
+        string path=Path.Combine(folder,"pre-push"), backup=path+".gitpublish-user";
+        if(Directory.Exists(folder)&&(File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)
+            throw new InitException("Linked hook directory unsupported.",6);
+        foreach(string file in new[]{path,backup})
+            if(Directory.Exists(file)||File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
+                throw new InitException("Linked or invalid pre-push hook.",6);
+        string? text=File.Exists(path)?File.ReadAllText(path):null;
+        bool backed=File.Exists(backup);
+        if(backed&&text!=Script("pre-push",true)||text==Script("pre-push",true)&&!backed)
+            throw new InitException("Interrupted or modified pre-push hook chain; review required.",6);
+        bool managed=text==LegacyScript("pre-push")||text==Script("pre-push",false)||text==Script("pre-push",true);
+        if(!managed||!OperatingSystem.IsWindows()&&(File.GetUnixFileMode(path)&UnixFileMode.UserExecute)==0)
+            throw new InitException("An intact, executable GitPublish pre-push hook is required; install or restore the managed hook before publication.",6);
+        return backed?backup:null;
+    }
+
     private static void ManageHooks(string common,bool install,bool chain)
     {
         string folder=Path.Combine(common,"hooks");
