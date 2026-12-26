@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from test_init import fixture, snapshot, init_repo
 from test_verify import git, gp, write
@@ -33,6 +35,88 @@ def installed(home,agent):
 
 def managed(body,version):
     return (body+"\n<!-- gitpublish-managed: version="+version+" sha256="+hashlib.sha256(body.encode()).hexdigest()+" -->\n").encode()
+
+def build_lock_holder(root):
+    # Use the same .NET FileStream sharing semantics as the product on both OSes.
+    # This package-free helper builds once per disposable test root.
+    root.mkdir()
+    project=root/"LockHolder.csproj"
+    project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                       '<OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>'
+                       '</PropertyGroup></Project>',encoding="utf-8")
+    (root/"NuGet.Config").write_text(
+        '<configuration><packageSources><clear /></packageSources></configuration>',encoding="utf-8")
+    (root/"Program.cs").write_text(
+        "using System;\nusing System.IO;\n"
+        "using var guard = new FileStream(args[0], FileMode.OpenOrCreate, "
+        "FileAccess.ReadWrite, FileShare.None);\n"
+        "File.WriteAllText(args[1], \"ready\");\n"
+        "Console.ReadLine();\n",encoding="utf-8")
+    output=root/"out"
+    p=subprocess.run(["dotnet","build",str(project),"--nologo","-o",str(output)],
+                     cwd=root,capture_output=True,text=True,timeout=120)
+    assert p.returncode==0,(p.stdout,p.stderr)
+    holder=output/"LockHolder.dll"
+    assert holder.is_file(),holder
+    return holder
+
+@contextmanager
+def hold_skill_lock(holder,lock):
+    # Wait for explicit readiness after the file is opened, not a timing guess.
+    with tempfile.TemporaryDirectory(dir=holder.parent) as temp:
+        ready=Path(temp)/"ready"
+        p=subprocess.Popen(["dotnet",str(holder),str(lock),str(ready)],
+                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            deadline=time.monotonic()+30
+            while not ready.exists() and p.poll() is None and time.monotonic()<deadline:
+                time.sleep(0.05)
+            assert ready.exists() and p.poll() is None,"Exclusive lock holder did not become ready"
+            yield
+            assert p.poll() is None,"Exclusive lock holder exited before release"
+        finally:
+            try:
+                stdout,stderr=p.communicate(input="\n",timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise
+            assert p.returncode==0,(p.returncode,stdout,stderr)
+
+def lock_contention(root):
+    root.mkdir()
+    home=root/"profile with spaces";home.mkdir()
+    holder=build_lock_holder(root/"lock holder")
+    text=builtin(home,"show")["content"];data=text.encode()
+    body=text.split("\n<!-- gitpublish-managed:")[0].replace("# GitPublish","# GitPublish older fixture",1)
+    older=managed(body,"0.1.0-alpha.7")
+    for agent,profile in (("codex",".agents"),("claude",".claude")):
+        parent=home/profile/"skills";parent.mkdir(parents=True)
+        path=parent/"gitpublish/SKILL.md"
+        lock=parent/".gitpublish-install.lock"
+        for action,state in (("install","missing"),("upgrade","upgrade-available"),("uninstall","installed")):
+            if action=="upgrade":path.write_bytes(older)
+            before=installed(home,agent)
+            assert before["state"]==state,before
+            original=path.read_bytes() if path.exists() else None
+            with hold_skill_lock(holder,lock):
+                entries=set(parent.iterdir())
+                result=skill(home,action,"--agent",agent,code=4)
+                assert result["ok"] is False and result["error"],result
+                assert installed(home,agent)==before
+                assert set(parent.iterdir())==entries,"Refused operation left unexpected files"
+                if original is None:
+                    assert not path.parent.exists(),"Refused install created a skill directory"
+                else:
+                    assert list(path.parent.iterdir())==[path] and path.read_bytes()==original
+            # The exact same mutation must succeed once the other process releases the lock.
+            result=skill(home,action,"--agent",agent)
+            assert result["ok"] is True and result["changed"] is True,result
+            if action=="uninstall":
+                assert installed(home,agent)["state"]=="missing" and not path.parent.exists()
+            else:
+                assert installed(home,agent)["state"]=="installed" and path.read_bytes()==data
+        print(f"M5 {agent} install/upgrade/uninstall exclusive lock contention and retry: PASS",flush=True)
 
 def lifecycle(root):
     root.mkdir()
@@ -164,5 +248,5 @@ def workflow(root,home):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="gitpublish m5 ",ignore_cleanup_errors=True) as temp:
-        root=Path(temp);home=lifecycle(root/"skills");workflow(root/"workflow",home)
+        root=Path(temp);home=lifecycle(root/"skills");lock_contention(root/"contention");workflow(root/"workflow",home)
 if __name__=="__main__":main()
