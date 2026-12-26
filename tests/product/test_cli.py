@@ -26,12 +26,14 @@ def doctor_json(output):
 
 def main():
     run(["dotnet", "build", str(PROJECT), "--nologo"])
-    assert "0.1.0-alpha.6" in cli("--version")
+    assert "0.1.0-alpha.7" in cli("--version")
     assert "doctor" in cli("--help")
     cli("publish", code=2)
     cli("doctor", "--bad", code=2)
     for args in (("push","--repo","--json"),("push","--approve","--json"),
-                 ("recover","--repo","--resume"),("recover","--resume","--abandon")):
+                 ("recover","--repo","--resume"),("recover","--resume","--abandon"),
+                 ("push","--approve","id","--backup","--json"),("push","--dry-run","--backup","folder"),
+                 ("recover","--backup","folder")):
         cli(*args,code=2)
     # Missing repository values must be rejected before attempting Git diagnostics.
     for args in (("--repo",), ("--repo", "--json"), ("--json", "--repo"),
