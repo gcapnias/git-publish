@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,7 +26,7 @@ class PilotPreflightTests(unittest.TestCase):
                     git.assert_not_called()
                 self.assertFalse(workspace.exists())
 
-    def test_includes_rewrites_and_remote_settings_refused_before_setup(self):
+    def test_unsafe_inherited_settings_refused_before_setup(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
             home=root/"home";home.mkdir()
@@ -47,6 +48,12 @@ class PilotPreflightTests(unittest.TestCase):
                 "arbitrary_remote_push": '[remote "other"]\n\tpush = refs/heads/main:refs/heads/other\n',
                 "arbitrary_remote_url": '[remote "other"]\n\turl = https://example.invalid/remote.git\n',
                 "origin_receivepack": '[remote "origin"]\n\treceivepack = git-receive-pack\n',
+                "fsmonitor": '[core]\n\tfsmonitor = monitor.sh\n',
+                "attributesfile": '[core]\n\tattributesFile = custom-attributes\n',
+                "worktree": '[core]\n\tworktree = other-worktree\n',
+                "filter_clean": '[filter "fixture"]\n\tclean = cat\n',
+                "filter_smudge": '[filter "fixture"]\n\tsmudge = cat\n',
+                "filter_process": '[filter "fixture"]\n\tprocess = fixture-process\n',
             }
             with patch.dict(os.environ,{"HOME":str(home),"USERPROFILE":str(home),
                                         "XDG_CONFIG_HOME":str(xdg)}):
@@ -55,7 +62,7 @@ class PilotPreflightTests(unittest.TestCase):
                         config.write_text(contents,encoding="utf-8")
                         # Confirm native Git sees the fixture's literal directive.
                         code,raw=pilot.git(root,"config","--global","--no-includes","--get-regexp",
-                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof)|remote\..+)$",
+                                           r"^(include.*\.path|url\..*\.(insteadof|pushinsteadof)|remote\..+|core\.(fsmonitor|attributesfile|worktree)|filter\..+)$",
                                            allow_failure=True)
                         self.assertEqual(code,0)
                         self.assertTrue(raw)
@@ -80,6 +87,47 @@ class PilotPreflightTests(unittest.TestCase):
                                 pilot.main()
                         self.assertTrue(workspace.is_dir())
                         self.assertEqual(list(workspace.iterdir()),[],"pilot created unexpected files")
+
+
+    def test_inherited_hook_refusal_prevents_execution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            home=root/"home";home.mkdir()
+            xdg=home/"xdg";xdg.mkdir()
+            hooks=home/"hooks";hooks.mkdir()
+            marker=root/"hook-executed"
+            # A harmless hook writes only inside this disposable fixture.
+            hook=hooks/"pre-commit"
+            hook.write_bytes(("#!/bin/sh\n"
+                              "printf 'executed\\n' > "+shlex.quote(marker.as_posix())+"\n").encode())
+            hook.chmod(0o755)
+            (home/".gitconfig").write_text('[core]\n\thooksPath = "'+hooks.as_posix()+'"\n',
+                                           encoding="utf-8")
+            with patch.dict(os.environ,{"HOME":str(home),"USERPROFILE":str(home),
+                                        "XDG_CONFIG_HOME":str(xdg)}):
+                code,raw=pilot.git(root,"config","--global","--no-includes","--get-regexp",
+                                   r"^core\.hookspath$",allow_failure=True)
+                self.assertEqual(code,0)
+                self.assertIn(hooks.as_posix(),raw)
+                # Positive control: an empty template does not disable this hook.
+                probe=root/"control";probe.mkdir()
+                pilot.g(probe,"init","--template=")
+                pilot.configure(probe,"Hook Fixture")
+                pilot.g(probe,"commit","--allow-empty","-m","Sentinel control")
+                self.assertEqual(marker.read_text(encoding="utf-8").strip(),"executed")
+                marker.unlink()
+                workspace=root/"pilot"
+                original_git=pilot.git
+                def readonly_git(repo,*args,**kwargs):
+                    self.assertIn(args[0],("rev-parse","config"))
+                    return original_git(repo,*args,**kwargs)
+                with patch.object(sys,"argv",["test_pilot.py","--workspace",str(workspace)]), \
+                     patch.object(pilot,"git",side_effect=readonly_git):
+                    with self.assertRaisesRegex(RuntimeError,"configuration includes, URL rewrites.*hooks"):
+                        pilot.main()
+                self.assertTrue(workspace.is_dir())
+                self.assertEqual(list(workspace.iterdir()),[])
+                self.assertFalse(marker.exists(),"inherited hook ran during refused pilot")
 
 
 if __name__=="__main__":

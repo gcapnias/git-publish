@@ -191,10 +191,12 @@ def preflight_config(root):
     # outside a repository but could activate inside a generated checkout.
     # No inherited remote.* settings are expected in a disposable pilot; URLs,
     # push URLs, refspecs and custom transport commands must all be local.
+    # Reject inherited hook/filter/monitor commands and custom attributes or
+    # worktree paths; an empty init template does not neutralize global config.
     code,_=git(root,"config","--no-includes","--get-regexp",
-               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|extensions\.worktreeconfig)$",
+               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\..+|core\.(hookspath|fsmonitor|attributesfile|worktree)|filter\..+|extensions\.worktreeconfig)$",
                allow_failure=True)
-    check(code==1,"Git configuration includes, URL rewrites, inherited remote settings or worktree config require review")
+    check(code==1,"Git configuration includes, URL rewrites, inherited remote settings, hooks, monitors, filters, attributes or worktree config require review")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
