@@ -167,7 +167,7 @@ jobs:
           python tests/product/test_agent.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload validated private preview package
-        if: matrix.os == 'ubuntu-latest' && success()
+        if: github.event.repository.private == true && matrix.os == 'ubuntu-latest' && success()
         uses: actions/upload-artifact@v4
         with:
           name: GitPublish-0.1.0-alpha.8
