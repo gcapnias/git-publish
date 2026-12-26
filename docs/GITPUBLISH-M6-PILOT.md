@@ -34,68 +34,29 @@ Local mode creates two disposable bare repositories, two developer checkouts,
 one client checkout and fresh audit clones. It uses no hosted repository.
 For retained diagnostic data, add `--workspace D:\GitPublishPilot\local-01`
 where the absolute destination does not yet exist (its parent must exist).
-The CI matrix runs local mode on Windows and Ubuntu on pull requests to main and pushes to main. It requires both syntheticPilot and existingPeerConvergence to report pass. The diagnostic fresh-checkout workaround cannot satisfy CI. No hosted credentials or artifact uploads are used.
+The CI matrix runs local mode on Windows and Ubuntu on pull requests to main and pushes to main. It requires both syntheticPilot and existingPeerConvergence to report pass. The diagnostic fresh-checkout workaround cannot satisfy CI. No hosted credentials or artifact uploads are used. The preflight rejects Git configuration includes, URL rewrites, push refspecs and worktree configuration before creating the bare repositories. The separate preflight regression tests run without GitPublish installed.
 
-## 3. GitHub hosted pilot
+## 3. GitHub hosted pilot — historical only
 
-Create **two empty private test repositories** (no initial README, license or
-.gitignore) under an account or test organization you control:
+The historical hosted run used two dedicated private synthetic repositories,
+`git-publish-pilot-origin` and `git-publish-pilot-upstream`. See the
+[recorded M6 results](GITPUBLISH-M6-RESULTS.md) for the observed evidence and
+references. Do not rerun or reset those repositories.
 
-- `git-publish-pilot-origin`
-- `git-publish-pilot-upstream`
+The reviewed product isolates public Git transport from corporate authentication
+and configuration. It cannot inherit a credential helper to authenticate to a
+private hosted upstream. The previous runner could seed a pair before the
+isolated initialization failed. The current runner rejects hosted mode before
+creating a workspace or invoking Git, and the hosted Actions workflow is
+disabled. Do not relax the isolation safeguards to enable this test.
 
-The second private repository represents the public/client role without
-exposing even synthetic objects publicly. Confirm both repositories' visibility
-and exclusive pilot use in the host UI. Grant the pilot publishing identity
-appropriate write access to them. Do not reuse the development repository.
-Do not place tokens in URLs or command arguments. Authenticate through a
-trusted, preconfigured Git credential helper (for example Git Credential
-Manager); GitPublish strips inherited GIT_* environment variables from subprocesses
-and disables interactive prompts. Pre-authorize the helper for both remotes.
-Do not use a production publishing credential. Keep the workspace private.
+## 4. Azure DevOps Services hosted pilot — pending
 
-```powershell
-python tests/product/test_pilot.py --provider github `
-  --origin https://github.com/gcapnias/git-publish-pilot-origin.git `
-  --upstream https://github.com/gcapnias/git-publish-pilot-upstream.git `
-  --workspace D:\GitPublishPilot\github-01 `
-  --confirm SEED-EMPTY-SYNTHETIC-PILOT
-```
-
-The confirmation permits the script to seed and advance **both** empty remote
-repositories with generated data, and to approve synthetic CLI plans within
-the predetermined test case. This is not authorization for an agent to
-automatically approve actual product releases. The runner restricts destination
-host and repository names and refuses advertised refs before the first write.
-The operator is responsible for host visibility, exclusive use and identity:
-an empty-ref check is not an atomic reservation. Use only newly created test
-repositories. No remote cleanup, force pushes or rewrites are performed. If
-interrupted, retain the workspace and investigate; do not rerun against partly
-seeded remotes. For a new run create a new dedicated test pair under another
-test owner/project or deliberately reset the disposable environment outside
-GitPublish after reviewing the data.
-
-## 4. Azure DevOps Services hosted pilot
-
-Create the same two named empty repositories in a dedicated test project.
-Set up Git Credential Manager for the organization. Substitute the actual
-organization and project (use names with letters, digits, dot, underscore or
-hyphen; encoded characters are not supported by this preview):
-
-```powershell
-python tests/product/test_pilot.py --provider azure `
-  --origin https://dev.azure.com/ORG/PILOT/_git/git-publish-pilot-origin `
-  --upstream https://dev.azure.com/ORG/PILOT/_git/git-publish-pilot-upstream `
-  --workspace D:\GitPublishPilot\azure-01 `
-  --confirm SEED-EMPTY-SYNTHETIC-PILOT
-```
-
-The test explicitly exercises atomic branch/notes updates and the private
-publication state protocol. A provider refusing any required Git operation is
-a real compatibility result, not a reason to bypass the safeguards.
-Validate the provider-required permissions and protected state ref separately.
-This runner does not create hosting policies or test via distinct credential
-identities; its two developers are independent clones and Git author identities.
+No Azure transport pilot has been completed. Authenticated isolated public
+transport support and a separately reviewed dedicated test pair are prerequisites.
+The current runner refuses Azure as well as GitHub hosted mode before any Git
+operation. Local synthetic tests are not evidence of provider compatibility.
+The [historical hosted instructions](https://github.com/gcapnias/git-publish/blob/9941a4e1e7ec0d70a27e098459493b7869cedb17/docs/GITPUBLISH-M6-PILOT.md) are preserved in repository history, not current execution instructions.
 
 ## 5. Agent pilot (interactive, independent sessions)
 
@@ -120,7 +81,7 @@ actual independent agent behavior. Do not give the agents real secrets.
 
 ## 6. Production gates
 
-- Historical hosted GitHub pair: passed for the tested single-credential scenario; fresh Azure pair validation remains pending. See the [recorded M6 results](GITPUBLISH-M6-RESULTS.md).
+- Historical hosted GitHub pair: passed for the earlier tested single-credential scenario; authenticated isolated public transport and fresh hosted validation (including Azure) remain pending. See the [recorded M6 results](GITPUBLISH-M6-RESULTS.md).
 - Distinct credential role/access testing: client cannot read private refs;
   ordinary writers cannot bypass required state/branch rules; dedicated
   publisher can make necessary atomic updates. Check host rules and plan
@@ -147,17 +108,9 @@ No hosted or interactive result is asserted until it has actually run.
 
 [Recorded M6 results and open deployment gates](GITPUBLISH-M6-RESULTS.md).
 
-### Historical hosted GitHub Actions option (disabled in the public repository)
+### Historical hosted GitHub Actions workflow
 
-The dedicated workflow [gitpublish-hosted-pilot.yml](../.github/workflows/gitpublish-hosted-pilot.yml)
-is retained for historical reproducibility. It is manual-only and guarded to run only from `develop` in a private `gcapnias/git-publish` source repository; it cannot run in the current public repository
-and uses the exact two named private test destinations. For a separately authorized private test environment, configure a temporary
-fine-grained personal access token restricted to those two pilot repositories,
-with Contents read/write and Metadata read, in the source repository's Actions
-secret `GITPUBLISH_PILOT_TOKEN`. Do not include the source repository in the
-token scope. Do not send the token in chat, place it in a URL, or commit it.
-Use the shortest practical expiry. Review the workflow before setting the secret.
-The workflow checks visibility, identity and writability, and the runner
-rejects nonempty Git ref sets before writes. An interrupted or partly seeded
-pair requires review, not an automatic retry. Remove the Actions secret and revoke the PAT after implementation reconciliation is complete. Do not reuse the already seeded historical pilot repositories. The workflow retains only console evidence;
-it does not upload the synthetic private checkout as an artifact.
+The [retained workflow entry point](../.github/workflows/gitpublish-hosted-pilot.yml)
+is disabled and uses no credentials. Historical implementation and run links
+are in the [M6 results](GITPUBLISH-M6-RESULTS.md). No hosted rerun, credential
+changes or pilot repository changes are part of this milestone.

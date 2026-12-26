@@ -34,7 +34,7 @@ The corrected Ubuntu run produced canonical releases
 `b52008ec076b68a3449ccfce6dd867936a2159f1` is an ancestor of the second.
 The corrected Windows run produced canonical releases `8709fcb0985a27575d144a9faa93bd1c29a97d8b` and `6ced4fe5baa64d1af5653081eb546f2526f0d8be`; client commit `6bf38e780336ff25b65b6434e74a52dae8ff3c1d` is an ancestor of the second. Both jobs explicitly reported existing-peer convergence PASS. These are disposable test objects, not production release identifiers.
 
-## Historical hosted GitHub pilot — PASS
+## Historical hosted GitHub pilot — PASS (earlier implementation only)
 
 2026-12-23, [run 51364225386, attempt 2](https://github.com/gcapnias/git-publish/actions/runs/51364225386), job 158698678654. The dedicated fine-grained credential was provided as an Actions secret; both test repositories were private and empty before seeding. The actual installed preview exercised GitHub HTTPS transport. All four scenarios passed, including existing-peer convergence without recloning. The workflow explicitly reported hosted acceptance PASS.
 
@@ -50,16 +50,15 @@ Canonical release 2: `cb181d3d267f81b7c408b48e0a802d1e5e3e39cd`.
 Client commit: `3a49070b3ed08837c229265dce3203b8f74519ce`.
 The program verified that canonical and client ancestry survived; a fresh downstream clone contained no selected private objects or protected paths. Separate read-only GitHub API queries confirmed the remote ref sets and the upstream tree containing only client.txt, product.txt and src/alice.txt, src/bob.txt, src/next.txt.
 
-Both pilot repositories remain private and contain only synthetic test data. This establishes hosted compatibility for the tested single-credential scenario, not least-privilege separation or a full server object-storage audit. Retain the repositories as evidence; remove the source Actions secret and revoke its temporary PAT after implementation reconciliation. No hosted rerun is authorized by this milestone.
+Both pilot repositories remain private and contain only synthetic test data. This establishes historical hosted compatibility for the earlier tested single-credential scenario, not compatibility of the current isolated transport, least-privilege separation or a full server object-storage audit. Retain the repositories as evidence; remove the source Actions secret and revoke its temporary PAT after implementation reconciliation. No hosted rerun is authorized by this milestone.
 
 ## Integrated M6 candidate (2026-12-26)
 
-The synthetic pilot is integrated onto reviewed M5 (PR #60). The public-repository PR and main CI matrix runs only the local synthetic harness on Windows and Ubuntu and requires successful existing-peer convergence. Fresh integrated acceptance is pending. The hosted workflow is manual-only and disabled in the public repository; the historical hosted results above are evidence for the earlier tested commit, not a rerun of this candidate. No pilot repository or credential changes are part of this milestone.
+The synthetic pilot is integrated onto reviewed M5 (PR #60). The public-repository PR and main CI matrix runs only the local synthetic harness on Windows and Ubuntu and requires successful existing-peer convergence. Fresh integrated acceptance is pending. The [historical hosted workflow implementation](https://github.com/gcapnias/git-publish/blob/9941a4e1e7ec0d70a27e098459493b7869cedb17/.github/workflows/gitpublish-hosted-pilot.yml) is preserved in history; the current workflow is disabled in all repository visibilities and uses no credentials; the historical hosted results above are evidence for the earlier tested commit, not a rerun of this candidate. No pilot repository or credential changes are part of this milestone. The integrated isolated public transport does not inherit authentication for private hosted upstreams; the runner rejects both hosted provider modes before any Git operation or workspace creation. Conditional and unconditional configuration includes and URL rewrites are refused before local repository setup.
 
 ## Open gates
 
-- Azure DevOps Services pair: pending dedicated test repositories and operator
-  authentication. Local runner supplied; no actual Azure transport tested.
+- Authenticated isolated public transport and fresh hosted validation: pending separately reviewed capability. Historical GitHub results do not certify the current reviewed transport. Azure DevOps Services remains untested.
 - Interactive Codex CLI and Claude Code: pending independent interactive tests;
   Codex CLI is installed in the execution environment, but the GitPublish
   runtime is unavailable there and Claude Code is not present. Test rubric

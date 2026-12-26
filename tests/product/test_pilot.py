@@ -1,23 +1,20 @@
-"""M6: synthetic two-developer pilot, local or explicitly designated empty HTTPS pair.
+"""M6: synthetic two-developer pilot using disposable local bare repositories.
 
-This script MUTATES the two designated test repositories; it never deletes
-remote refs, force-pushes, or reads corporate files. No credentials in arguments.
+Hosted pilot mode is disabled: isolated public transport cannot authenticate to
+private hosted upstreams. This script never writes to hosted repositories.
 """
 import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
 
 VERSION = "0.1.0-alpha.8"
 NOTES = "refs/notes/gitpublish"
 STATE = "refs/heads/gitpublish-state"
 BRANCH = "refs/heads/main"
 POLICY = b"/.beads/\n/.claude/\n/archive/\n/docs/adr/\n/docs/agents/\n"
-CONFIRM = "SEED-EMPTY-SYNTHETIC-PILOT"
 
 def git(repo, *args, allow_failure=False):
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
@@ -117,7 +114,8 @@ def verify_public(root,origin,upstream,expected,private_sha,exact_paths):
     return private_refs
 
 def scenario(root,origin,upstream):
-    # The checks apply before the first mutation. A concurrent writer still requires exclusive test repo ownership.
+    # Only the disposable bare repositories created by local mode are accepted.
+    check(origin==str(root/"origin.git") and upstream==str(root/"upstream.git"),"only generated local remotes are supported")
     check(not refs(root,origin) and not refs(root,upstream),"both remotes must be empty")
     seed=create(root,"seed")
     baseline=commit(seed,"product.txt",b"synthetic baseline\n","Synthetic baseline")
@@ -188,42 +186,32 @@ def scenario(root,origin,upstream):
     print(json.dumps({"syntheticPilot":"pass","existingPeerConvergence":convergence,
                       "release1":expected,"release2":r2["canonicalCommit"],"clientCommit":incoming}),flush=True)
 
-def validate_urls(provider,origin,upstream):
-    for url,role in [(origin,"origin"),(upstream,"upstream")]:
-        u=urlsplit(url)
-        check(u.scheme=="https" and not u.username and not u.password and not u.query and not u.fragment
-              and not u.port and "%" not in url and not any(ch.isspace() for ch in url),"plain HTTPS URL only")
-        name="git-publish-pilot-"+role
-        pattern=(rf"/[A-Za-z0-9_.-]+/{name}(?:\.git)?" if provider=="github"
-                 else rf"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/_git/{name}(?:\.git)?")
-        check(u.hostname==("github.com" if provider=="github" else "dev.azure.com") and re.fullmatch(pattern,u.path),
-              "only dedicated pilot repository names on the selected provider")
-    check(origin.rsplit("/",1)[0].lower()==upstream.rsplit("/",1)[0].lower(),"same pilot owner/project")
+def preflight_config(root):
+    # Inspect literal include paths, even if an includeIf condition is inactive
+    # outside a repository but could activate inside a generated checkout.
+    code,_=git(root,"config","--no-includes","--get-regexp",
+               r"^(url\..*\.(insteadof|pushinsteadof)|include.*\.path|remote\.origin\.push|extensions\.worktreeconfig)$",
+               allow_failure=True)
+    check(code==1,"Git configuration includes, URL rewrites, push refspecs or worktree config require review")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider",choices=["local","github","azure"],default="local")
     parser.add_argument("--origin");parser.add_argument("--upstream");parser.add_argument("--confirm")
-    parser.add_argument("--workspace",type=Path,help="new absolute directory, retained for forensic review (required for hosted)")
+    parser.add_argument("--workspace",type=Path,help="new absolute local directory, retained for forensic review")
     a=parser.parse_args()
-    if a.provider!="local":
-        check(a.confirm==CONFIRM and a.origin and a.upstream and a.workspace is not None,
-              "hosted mode requires two reviewed empty private repositories, confirmation and new workspace")
-        validate_urls(a.provider,a.origin,a.upstream)
-    else:
-        check(not a.origin and not a.upstream and not a.confirm,"local mode creates its own bare repositories")
+    # Reject hosted selection before creating a workspace or invoking any Git command.
+    check(a.provider=="local","Hosted pilot is disabled pending authenticated isolated public transport")
+    check(not a.origin and not a.upstream and not a.confirm,"local mode creates its own bare repositories")
     def run(root):
         check(git(root,"rev-parse","--git-dir",allow_failure=True)[0]!=0,"workspace must be outside any Git repository")
         check(all(not p.is_symlink() and not p.is_junction() for p in (root,*root.parents)),
               "workspace must not traverse symlinks or junctions")
-        code,_=git(root,"config","--get-regexp",r"^url\..*\.(insteadof|pushinsteadof)$",allow_failure=True)
-        check(code==1,"URL rewrites are not supported")
+        preflight_config(root)
         check(g(root,"publish","--version")==VERSION,"exact installed preview version")
-        if a.provider=="local":
-            for role in ("origin","upstream"):
-                g(root,"init","--template=","--bare","--initial-branch=main",str(root/(role+".git")))
-            origin,upstream=str(root/"origin.git"),str(root/"upstream.git")
-        else:origin,upstream=a.origin,a.upstream
+        for role in ("origin","upstream"):
+            g(root,"init","--template=","--bare","--initial-branch=main",str(root/(role+".git")))
+        origin,upstream=str(root/"origin.git"),str(root/"upstream.git")
         scenario(root,origin,upstream)
     if a.workspace is not None:
         check(a.workspace.is_absolute() and not a.workspace.exists(),"new absolute workspace only")

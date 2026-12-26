@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test pilot safety preflight
+        run: python tests/product/test_pilot_preflight.py
       - run: dotnet pack src/GitPublish/GitPublish.csproj -c Release -o artifacts
       - name: Run synthetic multi-developer pilot
         shell: pwsh

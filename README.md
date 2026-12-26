@@ -167,7 +167,7 @@ Build the preview package from trusted reviewed source. Historical CI artifacts 
 
 ## M6 pilot
 
-See the [real-world pilot and production validation guide](docs/GITPUBLISH-M6-PILOT.md) for the synthetic multi-developer harness, hosted test setup and interactive agent acceptance rubric.
+See the [real-world pilot and production validation guide](docs/GITPUBLISH-M6-PILOT.md) for the synthetic multi-developer harness, historical hosted test evidence, current hosted-mode refusal and interactive agent acceptance rubric.
 
 [M6 cross-platform results and remaining deployment gates](docs/GITPUBLISH-M6-RESULTS.md).
 
