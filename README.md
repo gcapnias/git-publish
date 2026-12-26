@@ -2,7 +2,7 @@
 
 GitPublish is an experimental .NET CLI and a set of reproducible feasibility tests for selective, bidirectional Git repository synchronization. It keeps private development history separate from a canonical public product history.
 
-> **Development preview — not production-ready.** The M4 preview adds bounded remote publication and interrupted-operation recovery after reviewed local preparation and import. Use disposable, synthetic repositories only. Do not rely on GitPublish as the sole confidentiality or data-loss protection boundary.
+> **Development preview — not production-ready.** The M5 preview adds user-level agent onboarding to the reviewed local preparation, import, bounded remote publication and recovery workflow. Use disposable, synthetic repositories only. Do not rely on GitPublish as the sole confidentiality or data-loss protection boundary.
 
 Companies increasingly use coding-agent instructions, skills, commands, architectural decision records, research, and project-specific context alongside their product source code. Those assets should remain private even when the product itself is shared with clients or published.
 
@@ -21,7 +21,7 @@ A private, versioned exclusion file defines which project paths are not eligible
 /.gitpublishignore
 ```
 
-The original feasibility experiments use fixed rules. The reviewed CLI validates a versioned exclusion policy and local pairing; remote publication has a bounded recovery protocol; production hosting and broader multi-developer acceptance still require separate review.
+The original feasibility experiments use fixed rules. The reviewed CLI validates a versioned exclusion policy and local pairing; remote publication has a bounded recovery protocol; production hosting and broader multi-developer acceptance still require separate review. The policy accepts anchored literal paths and directory prefixes; deployment and policy changes remain reviewed operations.
 
 ```mermaid
 flowchart LR
@@ -30,9 +30,9 @@ flowchart LR
     L <--> O[upstream: client or public remote]
 ```
 
-## Current status: M4 durable remote publication preview
+## Current status: M5 agent onboarding preview
 
-The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation, reviewed upstream import, and explicit durable remote publication. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
+The product now includes read-only CLI diagnostics and bounded initialization preview/approved local pairing, managed commit hooks and verification, local canonical release preparation, reviewed upstream import, and explicit durable remote publication, recovery and user-level coding-agent skills. The Python experiments are **not a production tool**. The original twenty-four experimental case IDs passed on Linux with Python 3.12.16 and Git 2.56.1, including Gate A/B regressions and TC11–TC13 for bounded recovery, confidentiality and independent-developer coordination, plus TC14–TC16 for canonical public ancestry, Git Notes and mandatory verification, TC17–TC20 for native workflow, history rewrites, release policies and journaled canonical publication, and TC21–TC24 for initialization, complete release recovery, native private pushes and multi-developer operation. The merged PR #1 adds TC25–TC30 for its six review findings, which also passed during M0 review integration.
 
 The original Gates A–C prototype uses independent disposable Git repositories and a paired synchronization checkpoint. Native Git manages both histories. Native `git merge-file` is used for non-overlapping text changes when both sides diverge. Privacy checks examine public commit trees and Git objects for synthetic confidential markers.
 
@@ -40,13 +40,13 @@ The investigation demonstrates paired worktrees, native merges, bounded resumabl
 
 Gate D validates an alternative: create canonical public commits on clean public ancestry, then fetch and merge their exact objects into private. Mark only private commits with Git Notes and verify the complete candidate public history before publication. Gate E adds bounded publication recovery of already-created canonical commits using the private claim branch and an atomic private branch+notes push. Normal commit routing by hooks alone is not established; a distinct release operation is recommended. One snapshot per release shares the release hash, not each intermediate development hash.
 
-Gate F confirms the revised remote convention and bounded lifecycle from initialization to publication. It extends recovery to creation/integration of the canonical commit and validates clean two-parent branch merges. Windows compatibility and production-grade security/recovery remain separate requirements.
+Gate F confirms the revised remote convention and bounded lifecycle from initialization to publication. It extends recovery to creation/integration of the canonical commit and validates clean two-parent branch merges. Windows and Ubuntu product acceptance was subsequently validated; production-grade hosting protections and recovery remain separate requirements.
 
 ## Repository layout
 
 - [docs/](docs/) — original product brief, feasibility investigation plan and Gate A–F results.
 - [tests/](tests/) — automated experimental Git fixtures, reconciliation prototype, assertions, runner and recorded evidence.
-- [src/](src/) — .NET 10 product CLI (help, version, doctor, initialization, commit classification and verification).
+- [src/](src/) — .NET 10 product CLI, synchronization, recovery, and embedded agent skill.
 - [requirements.txt](requirements.txt) — Python dependencies; standard library only.
 
 ## Run the experiments
@@ -147,6 +147,23 @@ See [M4 implementation and validation status](docs/GITPUBLISH-M4-RESULTS.md). Us
 `git publish recover --json` and `git publish recover --resume` also support interrupted local snapshot preparation. A publication may be approved with `--backup <new-absolute-private-directory>` to create a private recovery copy before any remote push; recover from that copy if the original machine is unavailable. Publication requires the managed pre-push hook. Native pushes are blocked while a publication journal is pending; controlled private pushes are atomic, and existing chained pre-push hooks run on the actual ref stream and can veto transitions.
 
 See [M4.1 implementation and validation status](docs/GITPUBLISH-M4.1-RESULTS.md). A recovery copy contains private history; store it only on encrypted, access-controlled storage.
+
+
+## M5 — Agent onboarding
+
+The installed .NET tool includes a versioned skill for Codex CLI and Claude Code. Install to the user profile, outside project repositories:
+
+```powershell
+git publish skill list
+git publish skill show
+git publish skill install --agent codex
+git publish skill install --agent claude
+git publish skill status --json
+```
+
+Explicitly run `skill upgrade --agent codex` / `claude` after updating the tool. Modified or independently authored skills are preserved. See the [complete user and installation guide](docs/GITPUBLISH-USER-GUIDE.md), [M5 implementation and validation](docs/GITPUBLISH-M5-RESULTS.md), and [readiness checklist](docs/GITPUBLISH-USER-GUIDE.md#7-production-deployment-gate-not-yet-certified).
+
+The preview package is distributed as a private GitHub Actions artifact and can be built from trusted source. No public NuGet release is implied.
 
 ## License
 
