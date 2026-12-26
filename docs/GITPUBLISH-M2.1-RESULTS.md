@@ -1,6 +1,8 @@
 # M2.1 — Commit safety hardening
 
-Version: 0.1.0-alpha.4. Historical M2.1 passed on Windows and Linux; the reviewed-main integration requires fresh product and feasibility CI.
+Version: 0.1.0-alpha.4. Historical M2.1 passed on Windows and Linux; reviewed-main integration completed.
+
+Integrated [PR #32](https://github.com/gcapnias/git-publish/pull/32) passed [GitPublish feasibility review regression](https://github.com/gcapnias/git-publish/actions/runs/51746322153), [GitPublish Windows feasibility](https://github.com/gcapnias/git-publish/actions/runs/51746322150), [GitPublish product smoke tests](https://github.com/gcapnias/git-publish/actions/runs/51746322277) at reviewed head `6d7b280453345ba1a052ffb919e16ca62d9efb29` and merged as `cfe2dad0b715685f40f8a5695b5606e62d0f2a52`. Historical development evidence below is separate.
 
 ## Worktrees and hooks
 

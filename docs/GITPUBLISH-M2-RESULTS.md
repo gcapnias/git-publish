@@ -1,6 +1,8 @@
 # M2 — Commit safety (bounded implementation)
 
-Version: 0.1.0-alpha.3. Status: historical bounded implementation acceptance passed on Windows and Linux; integrated review branch awaits fresh validation; not production-ready.
+Version: 0.1.0-alpha.3. Status: historical bounded implementation acceptance passed on Windows and Linux; reviewed integration completed; not production-ready.
+
+Integrated [PR #28](https://github.com/gcapnias/git-publish/pull/28) passed [GitPublish feasibility review regression](https://github.com/gcapnias/git-publish/actions/runs/51617979806), [GitPublish Windows feasibility](https://github.com/gcapnias/git-publish/actions/runs/51617979933), [GitPublish product smoke tests](https://github.com/gcapnias/git-publish/actions/runs/51617979822) at reviewed head `a1f38871abc2d64c78c32100b681b9cf49af349f` and merged as `62e4920ae3b52b556e65749724bcd30d5a3ba7d2`. Historical development evidence below is separate.
 
 ## Commands and invariants
 
