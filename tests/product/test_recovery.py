@@ -1,13 +1,14 @@
 """M4.1: local preparation replay, hook veto, portable private recovery copy."""
 import json
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from test_init import fixture, snapshot
 from test_verify import git, gp
 from test_hardening import initialize, commit, NOTES
-from test_sync import preview, paired, ref, exists
-from test_publish import cmd, ok, fail, stage, STATE, assert_published, hook
+from test_sync import preview, paired, ref, exists, client_clone, read
+from test_publish import cmd, ok, fail, stage, STATE, assert_published, hook, prepare
 
 def executable(path,content):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -55,6 +56,115 @@ def local_replay(root,at):
     plan=ok(corp,"push","--dry-run");ok(corp,"push","--approve",plan["planId"])
     assert_published(corp,private,public,{"canonicalCommit":record["canonical"],"integrationCommit":record["integration"]},secret,product)
     print(f"M4.1 local preparation replay at {at}, dirty/tampered refusal: PASS",flush=True)
+
+def native_and_journal_guard(root):
+    corp,private,public=fixture(root,"shared")
+    result,secret,product=prepare(corp,public)
+    # Do not begin publication without the managed native veto in place.
+    gp(corp,"hooks","uninstall")
+    no_guard=fail(corp,"push","--dry-run")
+    assert "pre-push hook" in no_guard["error"].lower()
+    assert not (corp/".git/gitpublish/publication.json").exists()
+    gp(corp,"hooks","install")
+    plan=ok(corp,"push","--dry-run")
+    initial=(snapshot(private),snapshot(public))
+    # A rejected claim leaves an attempted journal but no remote state ref.
+    blocker=hook(private,"exit 1")
+    fail(corp,"push","--approve",plan["planId"])
+    blocker.unlink()
+    path=corp/".git/gitpublish/publication.json"
+    original=path.read_bytes();j=json.loads(original)
+    assert j["claimAttempted"] is True and ok(corp,"recover")["stage"]=="before-claim"
+    pin="refs/gitpublish/publication/"+j["complete"]
+    assert git(corp,"rev-parse",pin)==j["complete"]
+    def native(*updates):
+        # A normal push must not authorize even an exact valid transition.
+        args=["git","push","--no-atomic"]
+        for name,old,new in updates:args.append("--force-with-lease="+name+":"+(old or ""))
+        args.append("origin")
+        args.extend(new+":"+name for name,old,new in updates)
+        p=subprocess.run(args,cwd=corp,capture_output=True,text=True,timeout=90)
+        assert p.returncode!=0 and "native push cannot establish atomicity" in p.stderr.lower(),p.stderr
+    native((STATE,None,j["claim"]))
+    bad=dict(j,claim=j["plan"]["corporate"])
+    path.write_text(json.dumps(bad),encoding="utf-8")
+    native((STATE,None,bad["claim"]))
+    fail(corp,"recover","--resume")
+    assert (snapshot(private),snapshot(public))==initial and git(corp,"rev-parse",pin)==j["complete"]
+    path.write_bytes(original)
+
+    # Unlike pre-receive, update can reject one ref while accepting its peers
+    # in a non-atomic push. Force that precise server failure mode.
+    update=executable(private/"hooks/update",
+        'if [ "$1" = refs/notes/gitpublish ]; then touch notes-rejected; exit 1; fi\nexit 0')
+    fail(corp,"recover","--resume")
+    assert stage(private)=="claimed"
+    assert ref(private)==j["plan"]["before"]["corporate"] and snapshot(public)==initial[1]
+    git(private,"rev-parse",NOTES,ok=False)
+    assert (private/"notes-rejected").exists()
+    (private/"notes-rejected").unlink()
+    claimed=(snapshot(private),snapshot(public))
+    p=j["plan"];before=p["before"]
+    native(("refs/heads/main",before["corporate"],p["corporate"]),
+           (NOTES,before["notes"],p["notes"]),(STATE,j["claim"],j["privatePushed"]))
+    assert (snapshot(private),snapshot(public))==claimed and not (private/"notes-rejected").exists()
+
+    # Even controlled recovery must refuse a substitution that would skip
+    # private-pushed and incorrectly mark the claim complete.
+    bad=dict(j,privatePushed=j["complete"])
+    path.write_text(json.dumps(bad),encoding="utf-8")
+    native(("refs/heads/main",before["corporate"],p["corporate"]),
+           (NOTES,before["notes"],p["notes"]),(STATE,j["claim"],bad["privatePushed"]))
+    fail(corp,"recover","--resume")
+    assert (snapshot(private),snapshot(public))==claimed and not (private/"notes-rejected").exists()
+    assert git(corp,"rev-parse",pin)==j["complete"]
+    path.write_bytes(original)
+    update.unlink()
+    ok(corp,"recover","--resume")
+    assert_published(corp,private,public,result,secret,product)
+    print("M4.1 modified state objects and non-atomic native pushes refused; exact atomic recovery: PASS",flush=True)
+
+def interrupted_import(root):
+    corp,private,public=fixture(root,"shared")
+    result,secret,product=prepare(corp,public,b"line one\nline two\nline three\n")
+    plan=ok(corp,"push","--dry-run")
+    ok(corp,"push","--approve",plan["planId"])
+    assert_published(corp,private,public,result,secret,product)
+    client=client_clone(root,public)
+    external=commit(client,"product.txt",b"CLIENT one\nline two\nline three\n","Client contribution")
+    git(client,"push","origin","main")
+    local=commit(corp,"product.txt",b"line one\nline two\nCORP three\n","Corporate contribution")
+    before=(snapshot(private),snapshot(public))
+    old_notes=git(corp,"rev-parse",NOTES)
+    plan=preview(corp,"import")
+    assert plan["changedPaths"]==["product.txt"]
+    blocker=transaction(paired(corp)/".git","refs/heads/main")
+    fail(corp,"import","--approve",plan["planId"])
+    path=corp/".git/gitpublish/sync.pending.json"
+    j=json.loads(path.read_bytes())
+    assert j["operation"]=="import" and j["canonical"]==external and j["privateHead"]==local
+    assert j["notes"]==old_notes and ok(corp,"recover")["stage"]=="noted"
+    prefix="refs/gitpublish/preparation/"+j["integration"]+"/"
+    assert git(corp,"rev-parse",prefix+"integration")==j["integration"]
+    assert git(corp,"rev-parse",prefix+"notes")==j["nextNotes"]
+    assert git(paired(corp),"rev-parse",prefix+"public")==external
+    assert (snapshot(private),snapshot(public))==before
+    blocker.unlink()
+    recovered=ok(corp,"recover","--resume")
+    assert recovered["canonicalCommit"]==external and recovered["integrationCommit"]==j["integration"]
+    assert ref(corp)==j["integration"] and ref(paired(corp))==external
+    assert git(corp,"rev-list","--parents","-n","1",ref(corp)).split()==[j["integration"],local,external]
+    assert (corp/"product.txt").read_bytes()==b"CLIENT one\nline two\nCORP three\n"
+    assert read(paired(corp),external,"product.txt")=="CLIENT one\nline two\nline three"
+    assert git(corp,"rev-parse",NOTES)==j["nextNotes"]
+    assert git(corp,"notes","--ref=gitpublish","show",secret)=="Private"
+    assert git(corp,"notes","--ref=gitpublish","show",result["integrationCommit"])=="Private"
+    assert git(corp,"notes","--ref=gitpublish","show",j["integration"])=="Private"
+    assert not exists(paired(corp),local) and not exists(paired(corp),j["integration"])
+    assert not path.exists() and gp(corp,"verify")["ok"]
+    assert (snapshot(private),snapshot(public))==before
+    assert not git(corp,"for-each-ref",prefix) and not git(paired(corp),"for-each-ref",prefix)
+    print("M4.1 interrupted reconciled import replay preserves pinned integration, notes and remotes: PASS",flush=True)
 
 def recovery_copy(root):
     corp,private,public=fixture(root,"shared")
@@ -108,4 +218,6 @@ def main():
         local_replay(root/"notes","integrated")
         local_replay(root/"pair","noted")
         recovery_copy(root/"backup")
+        native_and_journal_guard(root/"atomic-guard")
+        interrupted_import(root/"import")
 if __name__=="__main__":main()
